@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+desk-server.log
+
+# local CAB data (glossary, instructions, logs, connectors, note masters)
+store/*
+!store/.gitignore

@@ -1,0 +1,202 @@
+/* CAB · cc.cab · host page: which file, pin, the desk "active" message. */
+(function () {
+  "use strict";
+  var app = document.getElementById("app");
+  var statusEl = document.getElementById("status");
+  var pathEl = document.getElementById("wherePath");
+  var pinEl = document.getElementById("pin");
+  var capEl = document.getElementById("capTitle");
+  var state = { cid: "", selected: "" };
+  var cab = { open: false, rel: "", data: null, dirty: false, draft: null, house: "io", folds: {}, focus: "" };
+  var where = null;
+  var pinned = false;
+  /* DOCKED 20261119: in the Surface's side dock the header is not a window grip (the dock can't be dragged) */
+  if (document.documentElement.hasAttribute("data-cab-dock")) {
+    var capHead = document.querySelector("header[data-deck-chrome]");
+    if (capHead) { capHead.removeAttribute("data-deck-drag"); capHead.removeAttribute("data-deck-drag-root"); }
+  }
+
+  function say(msg, bad) {
+    statusEl.textContent = msg || "";
+    statusEl.classList.toggle("bad", !!bad);
+  }
+  function api(path, opts) {
+    return fetch(path, opts || {}).then(function (r) {
+      return r.json().catch(function () { return { ok: false, error: "bad reply" }; });
+    });
+  }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
+  var panel = window.CabPanel({ state: state, cab: cab, el: el, say: say, api: api, render: render, where: function () { return where; } });
+  /* WORDHELPER 20261112: the strip lives outside #app so a cabinet repaint never wipes what you're typing. */
+  var helper = window.CabHelper ? window.CabHelper({
+    cab: cab, el: el, api: api, render: render,
+    where: function () { return where; },
+    save: function () { return panel.saveCab(); }
+  }) : null;
+
+  function render() {
+    draw();
+    if (helper) helper.paint();
+  }
+
+  /* CAB_HEADER 20261213: one title. Docked, the Surface's dock bar shows it (the slim header is hidden);
+     popped out, this window's own header shows "CAB · name". The full path and house ride in the tooltip. */
+  var docked = document.documentElement.hasAttribute("data-cab-dock");
+  var lastTitle = null;
+  function announce() {
+    var name = where ? ((cab.data && cab.data.title) || where.name) : "";
+    var tip = where ? (where.kind === "rosedoc" ? "ROSEDOC" : where.kind === "md" ? "MD" : "FILE") + " · " + where.connector + " · " + where.path : "";
+    capEl.textContent = name ? "CAB · " + name : "CAB";
+    capEl.title = tip;
+    var key = name + "|" + tip;
+    if (!docked || key === lastTitle) return;
+    lastTitle = key;
+    try { window.parent.postMessage({ desk: "cc.cab", t: "title", title: name, tip: tip }, "*"); } catch (e) {}
+  }
+
+  /* DEVOPS_PORT 20261213: a repaint (the cabinet arriving, a 15s refresh, a save) never steals the box she is
+     typing in. The focused [data-slot] input and its caret come back after the redraw, so CU loads its threads
+     and tags on open even while FROM has focus (DevOps held the render instead and showed "0 tags"). */
+  var heldSlot = null; /* {slot, caret}: the box a repaint took away while the cabinet was (re)loading */
+  document.addEventListener("focusin", function (e) {
+    if (heldSlot && !(e.target && e.target.getAttribute && e.target.getAttribute("data-slot") === heldSlot.slot)) heldSlot = null;
+  });
+  function draw() {
+    var act = document.activeElement;
+    var slotName = act && app.contains(act) && act.getAttribute ? act.getAttribute("data-slot") : "";
+    var held = slotName
+      ? { slot: slotName, caret: typeof act.selectionStart === "number" ? [act.selectionStart, act.selectionEnd] : null }
+      : (!act || act === document.body ? heldSlot : null);
+    var asked = cab.focus;
+    paint();
+    heldSlot = null;
+    if (!held || asked) return;
+    var back = app.querySelector('[data-slot="' + held.slot + '"]');
+    if (!back) { heldSlot = held; return; } /* not painted yet (cabinet still loading): bring it back next paint */
+    if (back === document.activeElement) return;
+    try {
+      back.focus();
+      if (held.caret && back.setSelectionRange && back.value.length >= held.caret[1]) back.setSelectionRange(held.caret[0], held.caret[1]);
+    } catch (e) {}
+  }
+
+  function paint() {
+    announce();
+    app.textContent = "";
+    if (!where) {
+      app.appendChild(el("p", "empty", "Open a file to see its cabinet."));
+      return;
+    }
+    if (where.kind === "md") {
+      var box = el("div", "loose");
+      box.appendChild(el("p", "", "This page is a loose .md, so it has no cabinet yet. File it to turn it into a rosedoc beside it (the .md moves inside)."));
+      var go = el("button", "", "File it");
+      go.type = "button";
+      go.addEventListener("click", fileIt);
+      box.appendChild(go);
+      app.appendChild(box);
+      return;
+    }
+    if (where.kind !== "rosedoc") {
+      app.appendChild(el("p", "empty", "Only rosedocs and .md pages have cabinets."));
+      return;
+    }
+    if (!cab.data) return;
+    if (!cab.open) {
+      var show = el("button", "ghost", "Show cabinet");
+      show.type = "button";
+      show.addEventListener("click", function () { cab.open = true; render(); });
+      app.appendChild(show);
+      return;
+    }
+    app.appendChild(panel.paintCab());
+  }
+
+  function openPath(raw, fromDesk) {
+    raw = String(raw || "").trim();
+    if (!raw) return;
+    if (fromDesk && pinned) return;
+    if (where && where.path === raw) return;
+    var go = function () {
+      api("/api/where?path=" + encodeURIComponent(raw)).then(function (j) {
+        if (!j.ok) {
+          // A path the desk pushed (a rom's own file, e.g. a MED paper in its own store) that is not under any
+          // connector is not something she asked CAB to open: stay on the neutral prompt, no red. A path she types,
+          // drops or opens by link still gets the red error.
+          if (fromDesk) { say(""); return; }
+          say(j.error || "could not find that file", true);
+          return;
+        }
+        where = j;
+        pathEl.value = j.path;
+        cab.data = null; cab.dirty = false; cab.draft = null; cab.rel = ""; cab.ui = null; cab.eras = [];
+        state.cid = j.c;
+        state.selected = j.p;
+        say("");
+        if (j.kind === "rosedoc") panel.loadCab();
+        render();
+      });
+    };
+    if (cab.dirty) panel.saveCab().then(go); else go();
+  }
+
+  function fileIt() {
+    if (!where || where.kind !== "md") return;
+    say("filing…");
+    api("/api/tfc/convert?c=" + encodeURIComponent(where.c) + "&p=" + encodeURIComponent(where.p), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .then(function (j) {
+        if (!j.ok) { say(j.error || "could not file it", true); return; }
+        var dir = where.path.replace(/[\\/][^\\/]*$/, "");
+        where = null;
+        openPath(dir + "\\" + j.name + "\\file.md");
+        say("filed as " + j.name);
+      });
+  }
+
+  function setPin(on) {
+    pinned = !!on;
+    pinEl.setAttribute("aria-pressed", pinned ? "true" : "false");
+    pinEl.classList.toggle("is-on", pinned);
+    pinEl.textContent = pinned ? "Pinned" : "Pin";
+  }
+  pinEl.addEventListener("click", function () { setPin(!pinned); });
+
+  document.getElementById("whereForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    document.getElementById("whereMenu").open = false;
+    openPath(pathEl.value);
+  });
+  document.addEventListener("dragover", function (e) { e.preventDefault(); });
+  document.addEventListener("drop", function (e) {
+    e.preventDefault();
+    var dt = e.dataTransfer;
+    var txt = dt.getData("text/uri-list") || dt.getData("text/plain") || "";
+    if (!txt && dt.files && dt.files[0] && dt.files[0].path) txt = dt.files[0].path;
+    txt = txt.split(/\r?\n/)[0].trim();
+    if (/^file:\/\/\//i.test(txt)) txt = decodeURIComponent(txt.slice(8)).replace(/\//g, "\\");
+    if (txt) openPath(txt);
+    else say("drop a path as text (the browser hides dropped file paths)", true);
+  });
+
+  /* Desk: {desk: "cc.srf", t: "active", path: "<full path>"} from the Surface. */
+  window.addEventListener("message", function (e) {
+    if (window.parent === window || e.source !== window.parent) return;
+    var d = e.data || {};
+    if (d.desk !== "cc.srf" || d.t !== "active" || !d.path) return;
+    openPath(d.path, true);
+  });
+  window.addEventListener("beforeunload", function (e) {
+    if (cab.dirty) { e.preventDefault(); e.returnValue = ""; }
+  });
+
+  var first = new URLSearchParams(location.search).get("path");
+  if (first) openPath(first);
+  if (new URLSearchParams(location.search).get("pin") === "1") setPin(true);
+  render();
+})();

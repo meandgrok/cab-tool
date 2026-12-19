@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="DEX_DARK">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CAB</title>
+  <script>/* DOCKED 20261119: in the Surface's side dock (?dock=1) the header goes slim before first paint */
+    if (window.parent !== window && /[?&]dock=1(&|$)/.test(location.search)) document.documentElement.setAttribute("data-cab-dock", "");</script>
+  <link rel="stylesheet" href="app.css?v=20261213-peek" />
+  <script src="http://127.0.0.1:43170/skins/dsc-load.js" data-rom="cc.cab" data-pick></script>
+</head>
+<body>
+  <header class="dex-shell" data-deck-chrome data-deck-drag data-deck-drag-root data-deck-controls="min,max,close">
+    <span class="dex-shell-spine" aria-hidden="true"></span>
+    <span class="chip dex-shell-chip" data-deck-menu title="cc.cab · Menu">CAB</span>
+    <span class="title dex-shell-mark" id="capTitle" data-shell-stamp="ON FILE">CAB</span>
+    <span class="spacer"></span>
+    <button type="button" id="pin" aria-pressed="false" title="Stop following the active file">Pin</button>
+    <span class="dex-shell-tape" aria-hidden="true"></span>
+    <div data-deck-window-controls></div>
+  </header>
+  <div class="app" id="app"></div>
+  <section class="wh" id="helper" hidden></section>
+  <details class="where-menu" id="whereMenu">
+    <summary title="Open a file by typing or pasting its path">Open by path…</summary>
+    <form class="where" id="whereForm">
+      <input id="wherePath" type="text" spellcheck="false" autocomplete="off" placeholder="paste or drop a file path" aria-label="File path" />
+      <button type="submit">Open</button>
+    </form>
+  </details>
+  <p class="status" id="status"></p>
+  <script src="cab-panel.js?v=20261213-peek"></script>
+  <script src="helper.js?v=20261128-grok"></script>
+  <script src="app.js?v=20261213-links2"></script>
+</body>
+</html>
