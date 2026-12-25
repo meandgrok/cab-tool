@@ -4,5 +4,4 @@ __pycache__/
 desk-server.log
 
 # local CAB data (glossary, instructions, logs, connectors, note masters)
-store/*
-!store/.gitignore
+store/
