@@ -19,6 +19,8 @@
   function say(msg, bad) {
     statusEl.textContent = msg || "";
     statusEl.classList.toggle("bad", !!bad);
+    /* CAB_LUX 20261227: messages ride the standardized top-center Rosewood toast. */
+    if (msg && window.CabLux) window.CabLux.toast(msg, bad ? "warn" : "success");
   }
   function api(path, opts) {
     return fetch(path, opts || {}).then(function (r) {
@@ -164,6 +166,8 @@
     pinEl.setAttribute("aria-pressed", pinned ? "true" : "false");
     pinEl.classList.toggle("is-on", pinned);
     pinEl.textContent = pinned ? "Pinned" : "Pin";
+    pinEl.setAttribute("data-tip", pinned ? "Pinned · click to follow the active file again" : "Pin · stop following the active file");
+    pinEl.setAttribute("data-tip-keys", "Ctrl+P");
   }
   pinEl.addEventListener("click", function () { setPin(!pinned); });
 
@@ -198,5 +202,14 @@
   var first = new URLSearchParams(location.search).get("path");
   if (first) openPath(first);
   if (new URLSearchParams(location.search).get("pin") === "1") setPin(true);
+  /* CAB_LUX 20261227: hooks for the overflow menu, right-click menu and shortcuts. */
+  window.CabLuxHost = {
+    where: function () { return where; },
+    openWhere: function () {
+      var m = document.getElementById("whereMenu");
+      m.open = true;
+      try { pathEl.focus(); pathEl.select(); } catch (e) {}
+    }
+  };
   render();
 })();

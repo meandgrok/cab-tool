@@ -232,7 +232,8 @@ def backup_rosedoc(pkg: Path, slug: str = "askclaude-file") -> Path:
     os.replace(tmp, dest)
     return dest
 STATIC = {"/": "index.html", "/index.html": "index.html", "/app.css": "app.css", "/app.js": "app.js",
-          "/cab-panel.js": "cab-panel.js", "/helper.js": "helper.js"}
+          "/cab-panel.js": "cab-panel.js", "/helper.js": "helper.js",
+          "/cab-lux.js": "cab-lux.js", "/cab-lux.css": "cab-lux.css"}
 PASS = ("cabinets", "convert", "note", "notes", "health")  # tfc routes cc.cab may call
 
 

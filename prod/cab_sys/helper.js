@@ -299,7 +299,7 @@ window.CabHelper = function (host) {
 
   function input(val, ph, on) {
     var i = document.createElement("input");
-    i.type = "text"; i.value = val || ""; i.placeholder = ph; i.spellcheck = false;
+    i.type = "text"; i.value = val || ""; i.placeholder = ph; i.spellcheck = true;
     i.addEventListener("input", function () { on(i.value); });
     return i;
   }

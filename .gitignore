@@ -5,3 +5,6 @@ desk-server.log
 
 # local CAB data (glossary, instructions, logs, connectors, note masters)
 store/
+
+# verification screenshots (local only)
+proof-shots/

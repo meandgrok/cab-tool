@@ -352,8 +352,7 @@ window.CabPanel = function (host) {
       go.title = row.crate + " · opens this card in DATBOX";
       go.addEventListener("click", function () { openInDbx(row.crate); });
     } else {
-      go.disabled = true;
-      go.title = "No page yet";
+      go.hidden = true; /* CAB_LUX: hide an action that cannot be completed */
     }
     foot.appendChild(close);
     foot.appendChild(go);
@@ -494,7 +493,7 @@ window.CabPanel = function (host) {
     input.type = "text";
     input.value = value == null ? "" : String(value);
     input.autocomplete = "off";
-    input.spellcheck = false;
+    input.spellcheck = true;
     input.addEventListener("input", function () { on(input.value); });
     return input;
   }
