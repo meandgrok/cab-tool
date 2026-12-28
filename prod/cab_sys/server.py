@@ -124,7 +124,8 @@ def _find_tfc_dir() -> Path:
     env = os.environ.get("CAB_TFC_DIR", "").strip()
     if env:
         return Path(os.path.expandvars(os.path.expanduser(env)))
-    for name in ("FILE-CABINET", "file-cabinet-tool"):
+    # SIDECAB_LOCAL 20261228: the Surface installs ROMs as roms/<sku>, so fileCAB is the sibling cc.tfc.
+    for name in ("cc.tfc", "fileCAB", "FILE-CABINET", "file-cabinet-tool"):
         cand = ROM.parent / name / "prod" / "tfc_sys"
         if (cand / "server.py").is_file():
             return cand
@@ -243,6 +244,34 @@ def connectors() -> list[dict[str, str]]:
     return conn_lib.brief(CONNECTORS)
 
 
+# SIDECAB_LOCAL 20261228: the Surface keeps fileCAB's list inside the fileCAB rom (roms/cc.tfc/store/),
+# not in a mypi.yaml. When sideCAB's own list is missing or empty, read the sibling fileCAB list so a
+# file under a real connector still goes through fileCAB.
+TFC_SIBLINGS = ("cc.tfc", "fileCAB", "FILE-CABINET", "file-cabinet-tool")
+
+
+def effective_connectors() -> list[dict[str, str]]:
+    try:
+        rows = [r for r in connectors() if r.get("path")]
+    except Exception:  # noqa: BLE001  a broken list reads as no connectors
+        rows = []
+    if rows:
+        return rows
+    for name in TFC_SIBLINGS:
+        cand = ROM.parent / name / "store" / "connectors.yaml"
+        try:
+            if cand.is_file() and cand.resolve() != Path(CONNECTORS).resolve():
+                got = [r for r in conn_lib.brief(cand) if r.get("path")]
+                if got:
+                    return got
+        except OSError:
+            continue
+    return []
+
+
+LOCAL_C = "local"  # connector id sideCAB reports for a local roseDOC that no fileCAB connector covers
+
+
 # ---------- where is this file ----------
 
 def package_of(p: Path) -> Path | None:
@@ -253,30 +282,43 @@ def package_of(p: Path) -> Path | None:
 
 
 def where(raw: str) -> dict[str, Any]:
-    raw = (raw or "").strip().strip('"').strip("'")
-    if raw.lower().startswith("file:///"):
-        raw = raw[8:]
+    raw = normalize_raw(raw)
     if not raw:
         return {"ok": False, "error": "no path"}
     try:
         p = Path(raw).expanduser().resolve()
     except OSError:
         return {"ok": False, "error": "bad path"}
+    if not p.exists() and os.name != "nt" and "\\" in raw:
+        try:  # a Windows-style path announced on this PC: try it with forward slashes
+            alt = Path(raw.replace("\\", "/")).expanduser().resolve()
+            if alt.exists():
+                p = alt
+        except OSError:
+            pass
     if not p.exists():
         return {"ok": False, "error": "that file is not on this machine"}
     best = None
-    for row in connectors():
+    for row in effective_connectors():
         try:
-            root = Path(row["path"]).resolve()
+            root = Path(row["path"]).expanduser().resolve()
             p.relative_to(root)
         except (OSError, ValueError):
             continue
         if best is None or len(root.parts) > len(best[1].parts):
             best = (row, root)
+    pkg = package_of(p)
     if best is None:
+        # SIDECAB_LOCAL 20261228: no connector covers this file (or none is configured, as on a Surface
+        # with no connectors.yaml). A valid local roseDOC is still opened, straight from its package.
+        if pkg is not None and pkg.is_dir():
+            return {"ok": True, "path": str(p), "kind": "rosedoc", "c": LOCAL_C, "connector": "This computer",
+                    "p": str(pkg), "name": pkg.name, "local": True}
+        if p.is_file() and p.suffix.lower() in (".md", ".markdown"):
+            return {"ok": True, "path": str(p), "kind": "md", "c": LOCAL_C, "connector": "This computer",
+                    "p": str(p), "name": p.name, "local": True}
         return {"ok": False, "error": "that file is not under any File Cabinet connector", "path": str(p)}
     row, root = best
-    pkg = package_of(p)
     if pkg is not None:
         kind, target = "rosedoc", pkg
     elif p.is_file() and p.suffix.lower() in (".md", ".markdown"):
@@ -285,6 +327,194 @@ def where(raw: str) -> dict[str, Any]:
         kind, target = "other", p
     return {"ok": True, "path": str(p), "kind": kind, "c": row["id"], "connector": row["name"],
             "p": target.relative_to(root).as_posix(), "name": target.name}
+
+
+def normalize_raw(raw: str) -> str:
+    """Desk paths: file:/// URLs, and Windows-style backslashes that do not exist as written on this PC."""
+    raw = (raw or "").strip().strip('"').strip("'")
+    if raw.lower().startswith("file:///"):
+        raw = raw[8:]
+        if os.name != "nt" and not raw.startswith("/"):
+            raw = "/" + raw
+        try:
+            from urllib.parse import unquote
+            raw = unquote(raw)
+        except Exception:  # noqa: BLE001
+            pass
+    return raw
+
+
+def local_package(c: str, rel: str) -> Path | None:
+    """The roseDOC package a local handle (c=local, p=<absolute package path>) names, or None.
+    Only a real .rosedoc folder (with rosedoc.yaml) or something inside one qualifies."""
+    if (c or "") != LOCAL_C or not rel:
+        return None
+    try:
+        p = Path(normalize_raw(rel)).expanduser()
+        if not p.is_absolute():
+            return None
+        p = p.resolve()
+    except (OSError, ValueError):
+        return None
+    if not p.exists():
+        return None
+    return package_of(p)
+
+
+def local_root(pkg: Path) -> Path | None:
+    """Note-chip root for a local package: the deepest configured connector holding it, else None
+    (notes then live in the package's own cabinet.notes, as fileCAB reads an unconnected package)."""
+    best = None
+    for row in effective_connectors():
+        try:
+            root = Path(row["path"]).expanduser().resolve()
+            pkg.resolve().relative_to(root)
+        except (OSError, ValueError):
+            continue
+        if root.is_dir() and (best is None or len(root.parts) > len(best.parts)):
+            best = root
+    return best
+
+
+def local_convert(rel: str) -> tuple[int, dict[str, Any]]:
+    """File a loose local .md into <stem>.rosedoc beside it, the same files fileCAB's convert writes."""
+    import secrets
+    try:
+        path = Path(normalize_raw(rel)).expanduser()
+        if not path.is_absolute():
+            return 400, {"ok": False, "error": "that path is not absolute"}
+        path = path.resolve()
+    except (OSError, ValueError):
+        return 400, {"ok": False, "error": "bad path"}
+    if not path.is_file() or path.suffix.lower() not in (".md", ".markdown"):
+        return 400, {"ok": False, "error": "that file is not markdown"}
+    if package_of(path) is not None:
+        return 400, {"ok": False, "error": "that page is already a rosedoc"}
+    try:
+        if path.stat().st_size > 1_500_000:
+            return 400, {"ok": False, "error": "that file is too large"}
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return 400, {"ok": False, "error": "could not read that file"}
+    dest = path.parent / (path.stem + ".rosedoc")
+    if dest.exists():
+        return 400, {"ok": False, "error": "a rosedoc with that name is already here"}
+    text = raw.replace("\r\n", "\n")
+    title = path.stem.replace("_", " ").strip() or "Untitled"
+    m = re.match(r"^---\n(.*?)\n---\n?", text, re.S)
+    if m:
+        t = re.search(r"^title:\s*(.+)$", m.group(1), re.M)
+        if t:
+            title = t.group(1).strip().strip('"').strip("'") or title
+    else:
+        h = re.search(r"^#\s+(.+)$", text, re.M)
+        if h and text.lstrip().startswith("#"):
+            title = h.group(1).strip() or title
+    stamp = int(time.time())
+    alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+    page = "pg-" + "".join(secrets.choice(alphabet) for _ in range(9))
+    marker = "\n".join(["rosedoc: 1", "crate: crate." + secrets.token_hex(8).upper(),
+                        "title: " + json.dumps(title, ensure_ascii=False), "created: " + str(stamp),
+                        'page_id: "' + page + '"', "order: 0", 'mark: ""', "updated: " + str(stamp),
+                        "sku: cc.tfc", ""])
+    meta = ("io:\n  fields: []\nab:\n  fields: []\ndx:\n  fields: []\n"
+            "tps:\n  stamps:\n" f"    - {{ id: created-{stamp}, title: created, at: {stamp}, grain: day }}\n")
+    try:
+        dest.mkdir()
+        (dest / "file.md").write_text(raw, encoding="utf-8", newline="\n")
+        (dest / "rosedoc.yaml").write_text(marker, encoding="utf-8", newline="\n")
+        (dest / "meta.yaml").write_text(meta, encoding="utf-8", newline="\n")
+        (dest / "cu-tags.yaml").write_text("next: 1\nthoughts: []\n", encoding="utf-8", newline="\n")
+        (dest / "cabinet.notes").write_text("", encoding="utf-8", newline="\n")
+        path.unlink()
+    except OSError:
+        return 400, {"ok": False, "error": "could not make the rosedoc"}
+    return 200, {"ok": True, "rel": str(dest), "name": dest.name, "local": True}
+
+
+def local_notes(pkg: Path, q: dict[str, str], body: dict[str, Any] | None, method: str) -> tuple[int, dict[str, Any]]:
+    """Notes of a local package, read and written through the same cabinet library fileCAB uses."""
+    if cabs_lib is None:
+        return 500, {"ok": False, "error": "the cabinet library is not available"}
+    root = local_root(pkg)
+    cab = cabs_lib.read_cabinets(pkg, root)
+    notes = list(cab.get("notes") or [])
+    if method == "GET":
+        nid = str(q.get("id") or "")
+        if nid and q.get("_one"):
+            for n in notes:
+                if str(n.get("id")) == nid:
+                    return 200, {"ok": True, "note": n}
+            return 404, {"ok": False, "error": "no such note"}
+        return 200, {"ok": True, "count": len(notes), "notes": notes}
+    body = body or {}
+    nid = str(body.get("id") or q.get("id") or "")
+    if body.get("delete"):
+        keep = [n for n in notes if str(n.get("id")) != nid]
+        if len(keep) == len(notes):
+            return 404, {"ok": False, "error": "no such note"}
+        notes = keep
+    elif nid:
+        hit = False
+        for i, n in enumerate(notes):
+            if str(n.get("id")) == nid:
+                notes[i] = {**n, **{k: v for k, v in body.items() if k not in ("base_rev",)}}
+                hit = True
+        if not hit:
+            return 404, {"ok": False, "error": "no such note"}
+    else:
+        notes.append({k: v for k, v in body.items() if k != "base_rev"})
+    put: dict[str, Any] = {"notes": notes}
+    if cab.get("notes_sig"):
+        put["notes_sig"] = cab["notes_sig"]
+    res = cabs_lib.write_cabinets(pkg, put, root)
+    if not res.get("ok"):
+        return (409 if res.get("stale") else 400), res
+    saved = res.get("notes") or []
+    return 200, {"ok": True, "count": len(saved), "notes": saved}
+
+
+def local_route(method: str, rest: str, query: str, body: bytes | None) -> tuple[int, bytes] | None:
+    """Serve /api/tfc/<route> straight from a local roseDOC when the request carries a local handle.
+    Returns None when the request is for a fileCAB connector (normal pass-through)."""
+    q = {k: v[0] for k, v in parse_qs(query).items()}
+    if q.get("c", "") != LOCAL_C:
+        return None
+    route = rest.split("/")[0].split(".")[0]
+    rel = q.get("p", "")
+
+    def out(code: int, doc: dict[str, Any]) -> tuple[int, bytes]:
+        return code, json.dumps(doc, ensure_ascii=False).encode("utf-8")
+
+    if route == "health":
+        return out(200, {"ok": True, "sku": SKU, "service": "cab", "local": True})
+    if route == "convert" and method == "POST":
+        return out(*local_convert(rel))
+    pkg = local_package(LOCAL_C, rel)
+    if pkg is None:
+        return out(400, {"ok": False, "error": "that file is not a rosedoc on this machine"})
+    if cabs_lib is None:
+        return out(500, {"ok": False, "error": "the cabinet library is not available"})
+    if route == "cabinets" and method == "GET":
+        return out(200, cabs_lib.read_cabinets(pkg, local_root(pkg)))
+    if route == "cabinets" and method == "PUT":
+        try:
+            doc = json.loads((body or b"{}").decode("utf-8"))
+        except ValueError:
+            return out(400, {"ok": False, "error": "bad json"})
+        res = cabs_lib.write_cabinets(pkg, doc, local_root(pkg))
+        return out(200 if res.get("ok") else (409 if res.get("stale") else 400), res)
+    if route in ("note", "notes"):
+        doc = None
+        if method != "GET":
+            try:
+                doc = json.loads((body or b"{}").decode("utf-8"))
+            except ValueError:
+                return out(400, {"ok": False, "error": "bad json"})
+        if rest.startswith("note") and not rest.startswith("notes") and method == "GET":
+            q["_one"] = "1"
+        return out(*local_notes(pkg, q, doc, method))
+    return out(404, {"ok": False, "error": "not here"})
 
 
 # ---------- wake tfc (SIDECAB_WAKE): the side dock needs it with no File Cabinet window open ----------
@@ -517,7 +747,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(413, {"ok": False, "error": "too large"})
                 return True
             body = self.rfile.read(n) if n else b"{}"
-        code, raw = to_tfc(method, rest, u.query, body)
+        local = local_route(method, rest, u.query, body)
+        if local is not None:  # SIDECAB_LOCAL 20261228: a roseDOC no fileCAB connector covers
+            code, raw = local
+        else:
+            code, raw = to_tfc(method, rest, u.query, body)
         if method == "PUT" and code == 200 and rest.split(".")[0] == "cabinets" and suggest_lib is not None:
             try:  # WWW_HOUSES 20261213: remember the labels and values she filed (never blocks the save)
                 suggest_lib.remember_cabinets(json.loads((body or b"{}").decode("utf-8")))
@@ -601,7 +835,10 @@ class Handler(BaseHTTPRequestHandler):
         r = where(str(body.get("path") or ""))
         if r.get("ok") and r.get("kind") == "rosedoc":
             pkg = package_of(Path(r["path"]))
-        fetch = (lambda: tfc_cabinet(r["c"], r["p"])) if pkg is not None else None
+        if pkg is not None and r.get("local"):
+            fetch = (lambda: cabs_lib.read_cabinets(pkg, local_root(pkg))) if cabs_lib is not None else None
+        else:
+            fetch = (lambda: tfc_cabinet(r["c"], r["p"])) if pkg is not None else None
         code, doc = helper.handle_chat(body, pkg, fetch)
         return self._json(code, doc)
 
@@ -628,7 +865,8 @@ class Handler(BaseHTTPRequestHandler):
             if not sig or helper.doc_sig(pkg) != sig:
                 return self._json(409, {"ok": False, "stale": True,
                                         "error": "this page's cabinet changed after Claude's proposal, so nothing was filed. Ask Claude again."})
-            fresh = tfc_cabinet(r["c"], r["p"])
+            is_local = bool(r.get("local")) and cabs_lib is not None
+            fresh = cabs_lib.read_cabinets(pkg, local_root(pkg)) if is_local else tfc_cabinet(r["c"], r["p"])
             if fresh is None:
                 return self._json(502, {"ok": False, "error": "THE FILE CABINET did not answer, so nothing was filed"})
             put, done, skipped = helper.apply_ops(fresh, [o for o in ops if isinstance(o, dict)], int(time.time()))
@@ -641,12 +879,16 @@ class Handler(BaseHTTPRequestHandler):
             if helper.doc_sig(pkg) != sig:  # changed while the backup was made
                 return self._json(409, {"ok": False, "stale": True, "backup": str(bak),
                                         "error": "this page's cabinet changed during filing, so nothing was filed. Ask Claude again."})
-            from urllib.parse import urlencode
-            code, raw = to_tfc("PUT", "cabinets", urlencode({"c": r["c"], "p": r["p"]}), json.dumps(put).encode("utf-8"))
-            try:
-                out = json.loads(raw.decode("utf-8"))
-            except ValueError:
-                out = {"ok": False, "error": "bad reply from THE FILE CABINET"}
+            if is_local:
+                out = cabs_lib.write_cabinets(pkg, put, local_root(pkg))
+                code = 200 if out.get("ok") else (409 if out.get("stale") else 400)
+            else:
+                from urllib.parse import urlencode
+                code, raw = to_tfc("PUT", "cabinets", urlencode({"c": r["c"], "p": r["p"]}), json.dumps(put).encode("utf-8"))
+                try:
+                    out = json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    out = {"ok": False, "error": "bad reply from THE FILE CABINET"}
         if code != 200 or not out.get("ok"):
             return self._json(409 if out.get("stale") else 502,
                               {"ok": False, "stale": bool(out.get("stale")), "backup": str(bak),
