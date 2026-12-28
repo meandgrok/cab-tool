@@ -300,7 +300,7 @@
 
   /* ---------- shortcut sheet ---------- */
   var KEYS = [
-    ["Cabinet houses", [["IO · Librarian", "Alt+1"], ["CU · Gamemaker", "Alt+2"], ["AB · Detective", "Alt+3"], ["DX · Developer", "Alt+4"], ["TPS · Stamps", "Alt+5"], ["Previous or next house (on the tabs)", "← →"], ["First or last house (on the tabs)", "Home End"]]],
+    ["Cabinet drawers", [["Open IO · Librarian", "Alt+1"], ["CU · Gamemaker", "Alt+2"], ["AB · Detective", "Alt+3"], ["DX · Developer", "Alt+4"], ["TPS · Stamps", "Alt+5"], ["Previous or next drawer header", "↑ ↓"], ["First or last drawer header", "Home End"], ["Open or close the focused drawer", "Enter"]]],
     ["Filing", [["Keep a slip, pin an event, or send to the helper", "Ctrl+Enter"], ["Confirm meta data or a stamp", "Enter"], ["Pin or unpin this file (stop following)", "Ctrl+P"], ["Open by path…", "Ctrl+O"]]],
     ["Everywhere", [["Close the open menu, peek, dialog, or form", "Esc"], ["Keyboard shortcuts", "? or Ctrl+/"]]]
   ];

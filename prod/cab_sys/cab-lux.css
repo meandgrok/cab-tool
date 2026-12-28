@@ -267,3 +267,110 @@ body.lux .pk-close { color: var(--cb-mute); }
 @media (prefers-reduced-motion: reduce) {
   .rw-toast, .rw-menu { animation: none; }
 }
+
+/* ---------- CAB_TABS 20261227: the five houses as one single-line segmented bar ---------- */
+body.lux .cab-bar { align-items: center; gap: 6px; padding: 8px 8px 8px 10px; flex-wrap: nowrap; }
+body.lux .cab-bar .cab-tabs {
+  display: flex; flex-wrap: nowrap; align-items: stretch; flex: 1 1 auto; min-width: 0;
+  padding: 3px; gap: 2px; border-radius: 11px;
+  background: var(--dex-role-field, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--dex-role-edge-soft, var(--cb-cap-rule));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.10);
+}
+body.lux .cab-tabs .cab-tab {
+  position: relative; flex: 1 1 0; min-width: 0; height: 28px; padding: 0 2px; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  border: 1px solid transparent; border-radius: 8px; background: transparent; box-shadow: none;
+  color: var(--cb-ink); cursor: pointer; white-space: nowrap; overflow: hidden;
+  transition: background 120ms ease, color 120ms ease;
+}
+body.lux .cab-tabs .cab-tab .cab-tab-code { font: 600 12px/1 var(--cb-font); letter-spacing: .06em; }
+body.lux .cab-tabs .cab-tab .cab-tab-name {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+body.lux .cab-tabs .cab-tab::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px;
+  background: var(--tab-house, var(--cb-mute)); opacity: .55;
+}
+body.lux .cab-tabs .cab-tab[data-house="io"] { --tab-house: var(--cab-house-io); --tab-ink: var(--cab-house-io-ink); }
+body.lux .cab-tabs .cab-tab[data-house="cu"] { --tab-house: var(--cab-house-cu); --tab-ink: var(--cab-house-cu-ink); }
+body.lux .cab-tabs .cab-tab[data-house="ab"] { --tab-house: var(--cab-house-ab); --tab-ink: var(--cab-house-ab-ink); }
+body.lux .cab-tabs .cab-tab[data-house="dx"] { --tab-house: var(--cab-house-dx); --tab-ink: var(--cab-house-dx-ink); }
+body.lux .cab-tabs .cab-tab[data-house="tps"] { --tab-house: var(--cab-house-tps); --tab-ink: var(--cab-house-tps-ink); }
+body.lux .cab-tabs .cab-tab:hover { background: var(--dex-role-hover, rgba(127, 127, 127, 0.10)); }
+body.lux .cab-tabs .cab-tab:focus-visible { outline: 2px solid var(--cab-rim); outline-offset: 1px; }
+body.lux .cab-tabs .cab-tab.is-on {
+  background: var(--dex-role-card, var(--cb-panel-hi));
+  border-color: color-mix(in srgb, var(--tab-house) 55%, transparent);
+  box-shadow: inset 0 -2px 0 var(--tab-house), 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+body.lux .cab-tabs .cab-tab.is-on::before { opacity: 1; box-shadow: 0 0 0 2px color-mix(in srgb, var(--tab-house) 30%, transparent); }
+body.lux .cab-tabs .cab-tab.is-on .cab-tab-code { color: var(--tab-ink); }
+body.lux .cab-acts { align-self: center; }
+
+/* active house role, kept clear under the bar */
+body.lux .cab-house-role {
+  display: flex; align-items: baseline; gap: 7px; padding: 8px 12px 0;
+  font: 600 11px/1 var(--cb-font); letter-spacing: .14em; text-transform: uppercase;
+}
+body.lux .cab-house-role-code { letter-spacing: .08em; }
+body.lux .cab-house-role-name { color: var(--cb-mute); font-weight: 500; }
+body.lux .sidecar[data-house="io"] .cab-house-role-code { color: var(--cab-house-io-ink); }
+body.lux .sidecar[data-house="cu"] .cab-house-role-code { color: var(--cab-house-cu-ink); }
+body.lux .sidecar[data-house="ab"] .cab-house-role-code { color: var(--cab-house-ab-ink); }
+body.lux .sidecar[data-house="dx"] .cab-house-role-code { color: var(--cab-house-dx-ink); }
+body.lux .sidecar[data-house="tps"] .cab-house-role-code { color: var(--cab-house-tps-ink); }
+body.lux .sidecar[data-house="io"] .cab-house-role-name::before,
+body.lux .sidecar .cab-house-role-name::before { content: "· "; }
+
+@media (max-width: 360px) {
+  body.lux .cab-bar { padding: 6px 6px 6px 8px; gap: 4px; }
+  body.lux .cab-tabs .cab-tab::before { display: none; }
+  body.lux .cab-tabs .cab-tab .cab-tab-code { font-size: 11.5px; letter-spacing: .03em; }
+}
+
+/* ---------- CAB_DRAWERS 20261227: five-drawer vertical accordion filing cabinet ---------- */
+body.lux .sidecar.cab-stack { border-left: 0; overflow: hidden; }
+body.lux .cab-stack-bar {
+  display: flex; align-items: center; justify-content: flex-end; min-height: 38px; padding: 4px 8px;
+  border-bottom: 1px solid var(--dex-role-edge-soft, var(--cb-cap-rule));
+}
+body.lux .cab-drawers { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+body.lux .cab-drawer { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  border-bottom: 1px solid var(--dex-role-edge-soft, var(--cb-cap-rule)); }
+body.lux .cab-drawer.is-open { flex: 1 1 auto; }
+body.lux .cab-drawer[data-house="io"] { --drw: var(--cab-house-io); --drw-ink: var(--cab-house-io-ink); }
+body.lux .cab-drawer[data-house="cu"] { --drw: var(--cab-house-cu); --drw-ink: var(--cab-house-cu-ink); }
+body.lux .cab-drawer[data-house="ab"] { --drw: var(--cab-house-ab); --drw-ink: var(--cab-house-ab-ink); }
+body.lux .cab-drawer[data-house="dx"] { --drw: var(--cab-house-dx); --drw-ink: var(--cab-house-dx-ink); }
+body.lux .cab-drawer[data-house="tps"] { --drw: var(--cab-house-tps); --drw-ink: var(--cab-house-tps-ink); }
+body.lux .cab-drawer-head {
+  position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 9px; width: 100%; height: 42px;
+  padding: 0 12px 0 14px; margin: 0; border: 0; border-left: 4px solid var(--drw); border-radius: 0;
+  background: transparent; box-shadow: none; color: var(--cb-ink); text-align: left; cursor: pointer;
+  transition: background 140ms ease;
+}
+body.lux .cab-drawer-head:hover { background: var(--dex-role-hover, rgba(127, 127, 127, 0.08)); }
+body.lux .cab-drawer-head:focus-visible { outline: 2px solid var(--cab-rim); outline-offset: -3px; }
+body.lux .cab-drawer.is-open > .cab-drawer-head {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--drw) 16%, transparent), transparent 70%);
+  box-shadow: inset 0 -1px 0 var(--dex-role-edge-soft, var(--cb-cap-rule));
+}
+body.lux .cab-drawer-chev { flex: 0 0 12px; width: 12px; font-size: 11px; line-height: 1; color: var(--cb-mute); text-align: center; }
+body.lux .cab-drawer.is-open .cab-drawer-chev { color: var(--drw-ink); }
+body.lux .cab-drawer-code { flex: 0 0 auto; min-width: 30px; font: 700 13px/1 var(--cb-font); letter-spacing: .06em; color: var(--cb-ink); }
+body.lux .cab-drawer.is-open .cab-drawer-code { color: var(--drw-ink); }
+body.lux .cab-drawer-name { flex: 1 1 auto; min-width: 0; font: 500 13px/1.2 var(--cb-font); color: var(--cb-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.lux .cab-drawer-count {
+  flex: 0 0 auto; margin-left: auto; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  font: 500 11px/1.3 var(--cb-font); color: var(--cb-mute);
+  border: 1px solid var(--dex-role-edge-soft, var(--cb-cap-rule));
+}
+body.lux .cab-drawer-body {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  border-left: 4px solid color-mix(in srgb, var(--drw) 45%, transparent);
+  animation: cab-drawer-in 180ms ease-out both;
+}
+body.lux .cab-drawer-body > .cab-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+@keyframes cab-drawer-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { body.lux .cab-drawer-body { animation: none; } }

@@ -48,18 +48,19 @@
   }
 
   /* CAB_HEADER 20261213: one title. Docked, the Surface's dock bar shows it (the slim header is hidden);
-     popped out, this window's own header shows "CAB · name". The full path and house ride in the tooltip. */
+     popped out, this window's own header shows "sideCAB · name". The full path and house ride in the tooltip. */
   var docked = document.documentElement.hasAttribute("data-cab-dock");
   var lastTitle = null;
   function announce() {
     var name = where ? ((cab.data && cab.data.title) || where.name) : "";
     var tip = where ? (where.kind === "rosedoc" ? "ROSEDOC" : where.kind === "md" ? "MD" : "FILE") + " · " + where.connector + " · " + where.path : "";
-    capEl.textContent = name ? "CAB · " + name : "CAB";
+    capEl.textContent = name ? "sideCAB · " + name : "sideCAB";
+    document.title = capEl.textContent;
     capEl.title = tip;
     var key = name + "|" + tip;
     if (!docked || key === lastTitle) return;
     lastTitle = key;
-    try { window.parent.postMessage({ desk: "cc.cab", t: "title", title: name, tip: tip }, "*"); } catch (e) {}
+    try { window.parent.postMessage({ desk: "cc.cab", t: "title", title: name ? "sideCAB · " + name : "sideCAB", tip: tip }, "*"); } catch (e) {}
   }
 
   /* DEVOPS_PORT 20261213: a repaint (the cabinet arriving, a 15s refresh, a save) never steals the box she is

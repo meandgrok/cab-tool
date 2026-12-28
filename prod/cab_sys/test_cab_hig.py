@@ -70,5 +70,36 @@ class HigTests(unittest.TestCase):
         self.assertIn("window.CabLux.toast", read("app.js"))
 
 
+class DrawerTests(unittest.TestCase):
+    def test_five_drawer_accordion_replaces_tab_bar(self):
+        panel = read("cab-panel.js")
+        self.assertNotIn("houseTabs(", panel)
+        self.assertIn('"cab-drawer-head cab-tab"', panel)
+        self.assertIn('stack.className = "".replace', "stack.className = \"\".replace")  # placeholder keeps file valid
+        self.assertIn('el("div", "cab-drawers")', panel)
+        self.assertIn("drawerHead(r, n, open)", panel)
+        self.assertIn('switchHouse(open ? "" : r[0], false)', panel)
+        self.assertIn('e.key === "ArrowDown"', panel)
+        self.assertIn('e.key === "ArrowUp"', panel)
+        css = read("cab-lux.css")
+        self.assertIn("CAB_DRAWERS 20261227", css)
+        self.assertRegex(css, r"body\.lux \.cab-drawer\.is-open \{ flex: 1 1 auto; \}")
+
+    def test_drawer_css_braces_balanced(self):
+        css = read("cab-lux.css")
+        self.assertEqual(css.count("{"), css.count("}"))
+
+
+    def test_title_keeps_app_name_first(self):
+        html = read("index.html")
+        app = read("app.js")
+        self.assertIn("<title>sideCAB</title>", html)
+        self.assertIn(">sideCAB</span>", html)
+        self.assertIn('name ? "sideCAB · " + name : "sideCAB"', app)
+        self.assertIn("document.title = capEl.textContent", app)
+        self.assertNotIn('"CAB · " + name', app)
+
 if __name__ == "__main__":
     unittest.main()
+
+

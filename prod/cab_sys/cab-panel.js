@@ -724,8 +724,10 @@ window.CabPanel = function (host) {
     });
   }
 
+  /* CAB_DRAWERS 20261227: "" means every drawer is closed. */
   function switchHouse(id, fromKeys) {
-    if (!CAB_HINT[id] || id === cab.house) return;
+    if (id !== "" && !CAB_HINT[id]) return;
+    if (id === cab.house) return;
     cab.house = id;
     blankDrafts();
     cab.ui = null;
@@ -733,35 +735,60 @@ window.CabPanel = function (host) {
     render();
   }
 
-  function houseTabs(house) {
-    var rows = houseRows();
-    var strip = el("div", "cab-tabs");
-    strip.setAttribute("role", "tablist");
-    strip.setAttribute("aria-label", "Cabinet house");
-    rows.forEach(function (r, n) {
-      var on = r[0] === house;
-      var tab = el("button", "cab-tab" + (on ? " is-on" : ""));
-      tab.type = "button";
-      tab.setAttribute("role", "tab");
-      tab.setAttribute("data-house", r[0]);
-      tab.setAttribute("aria-selected", on ? "true" : "false");
-      tab.tabIndex = on ? 0 : -1;
-      tab.title = r[1] + " · " + r[2] + " (Alt+" + (n + 1) + ")";
-      tab.appendChild(el("b", "cab-tab-code", r[1]));
-      tab.appendChild(el("span", "cab-tab-name", r[2]));
-      tab.addEventListener("click", function () { switchHouse(r[0]); });
-      strip.appendChild(tab);
+  function houseCount(house) {
+    var bits = [];
+    var d = cab.data || {};
+    var plural = function (n, one, many) { return n + " " + (n === 1 ? one : many); };
+    if (house === "cu") {
+      var cu = d.cu || {};
+      if ((cu.threads || []).length) bits.push(plural(cu.threads.length, "thread", "threads"));
+      if ((cu.thoughts || []).length) bits.push(plural(cu.thoughts.length, "tag", "tags"));
+      if ((cu.fields || []).length) bits.push(cu.fields.length + " meta");
+    } else if (house === "tps") {
+      var stamps = ((d.tps || {}).stamps || []).length;
+      var eras = (cab.eras || []).length;
+      if (stamps) bits.push(plural(stamps, "stamp", "stamps"));
+      if (eras) bits.push(plural(eras, "event", "events"));
+    } else {
+      var fields = (((d[house] || {}).fields) || []).length;
+      if (fields) bits.push(fields + " meta");
+    }
+    var slips = houseNotes(house).length;
+    if (slips) bits.push(plural(slips, "slip", "slips"));
+    return bits.join(" · ");
+  }
+
+  function drawerHead(r, n, open) {
+    var head = el("button", "cab-drawer-head cab-tab" + (open ? " is-on" : ""));
+    head.type = "button";
+    head.id = "cab-drawer-head-" + r[0];
+    head.setAttribute("data-house", r[0]);
+    head.setAttribute("aria-expanded", open ? "true" : "false");
+    head.setAttribute("aria-controls", "cab-drawer-" + r[0]);
+    head.setAttribute("data-tip", (open ? "Close " : "Open ") + r[1] + " · " + r[2]);
+    head.setAttribute("data-tip-keys", "Alt+" + (n + 1));
+    head.appendChild(el("span", "cab-drawer-chev", open ? "▾" : "▸"));
+    head.appendChild(el("b", "cab-tab-code cab-drawer-code", r[1]));
+    head.appendChild(el("span", "cab-tab-name cab-drawer-name", r[2]));
+    var count = houseCount(r[0]);
+    if (count) head.appendChild(el("span", "cab-drawer-count", count));
+    head.addEventListener("click", function () {
+      cab.drawerFocus = r[0];
+      switchHouse(open ? "" : r[0], false);
     });
-    strip.addEventListener("keydown", function (e) {
-      var ids = rows.map(function (r) { return r[0]; });
-      var i = ids.indexOf(cab.house);
-      var to = e.key === "ArrowRight" ? (i + 1) % ids.length : e.key === "ArrowLeft" ? (i - 1 + ids.length) % ids.length
-        : e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 : -1;
-      if (to < 0) return;
-      e.preventDefault();
-      switchHouse(ids[to], true);
-    });
-    return strip;
+    return head;
+  }
+
+  /* ArrowUp / ArrowDown (and Home / End) move between drawer headers; Enter / Space open or close. */
+  function drawerKeys(e) {
+    var heads = [].slice.call(document.querySelectorAll(".cab-drawer-head"));
+    var i = heads.indexOf(e.target);
+    if (i < 0) return;
+    var to = e.key === "ArrowDown" ? Math.min(heads.length - 1, i + 1) : e.key === "ArrowUp" ? Math.max(0, i - 1)
+      : e.key === "Home" ? 0 : e.key === "End" ? heads.length - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    try { heads[to].focus(); } catch (err) {}
   }
 
   document.addEventListener("keydown", function (e) {
@@ -1248,7 +1275,7 @@ window.CabPanel = function (host) {
       if (erasPath() !== p) return;
       cab.eras = j.ok ? (j.eras || []) : [];
       if (j.ok && cab.data && j.meta_sig && !cab.dirty) { cab.data.meta_sig = j.meta_sig; if (cab.base) cab.base.meta_sig = j.meta_sig; }
-      if (cab.open && cab.house === "tps") render();
+      if (cab.open) render(); /* CAB_DRAWERS: the TPS drawer badge counts events even while closed */
     }).catch(function () {});
   }
   function saveEras(list, msg) {
@@ -1369,22 +1396,10 @@ window.CabPanel = function (host) {
     comp.appendChild(acts);
     aside.appendChild(comp);
   }
-  function paintCab() {
-    paintSug();
-    loadSug(false);
-    ensureDraft();
-    var house = CAB_HINT[cab.house] ? cab.house : "io";
-    cab.house = house;
-    var aside = el("aside", "sidecar dv-rail");
-    aside.setAttribute("data-house", house);
-    aside.title = "";
-    var bar = el("div", "cab-bar");
-    bar.appendChild(houseTabs(house));
-    aside.appendChild(bar);
-    paintStaleNote(aside);
-    if (house === "cu") loomForm(aside);
-    else if (house === "tps") tpsSheet(aside);
-    else composer(aside, house);
+  function paintHouse(box, house) {
+    if (house === "cu") loomForm(box);
+    else if (house === "tps") tpsSheet(box);
+    else composer(box, house);
     var body = el("div", "cab-body dv-stack");
     if (house === "cu" || house === "tps") noteForm(body, house);
     var bag = el("div", "dv-bag");
@@ -1403,15 +1418,48 @@ window.CabPanel = function (host) {
     }
     if (!any) bag.appendChild(el("p", "dv-empty", DV[house].empty));
     body.appendChild(bag);
-    aside.appendChild(body);
-    dialog(aside);
-    if (cab.tabFocus) {
-      var want = cab.tabFocus;
-      cab.tabFocus = "";
+    box.appendChild(body);
+  }
+
+  function paintCab() {
+    paintSug();
+    loadSug(false);
+    ensureDraft();
+    var house = cab.house === "" ? "" : (CAB_HINT[cab.house] ? cab.house : "io");
+    cab.house = house;
+    var aside = el("aside", "sidecar dv-rail cab-stack");
+    aside.setAttribute("data-house", house || "none");
+    aside.title = "";
+    var bar = el("div", "cab-bar cab-stack-bar");
+    aside.appendChild(bar);
+    paintStaleNote(aside);
+    var stack = el("div", "cab-drawers");
+    stack.addEventListener("keydown", drawerKeys);
+    houseRows().forEach(function (r, n) {
+      var open = r[0] === house;
+      var drawer = el("section", "cab-drawer" + (open ? " is-open" : ""));
+      drawer.setAttribute("data-house", r[0]);
+      drawer.appendChild(drawerHead(r, n, open));
+      if (open) {
+        var panel = el("div", "cab-drawer-body");
+        panel.id = "cab-drawer-" + r[0];
+        panel.setAttribute("role", "region");
+        panel.setAttribute("aria-labelledby", "cab-drawer-head-" + r[0]);
+        paintHouse(panel, r[0]);
+        drawer.appendChild(panel);
+      }
+      stack.appendChild(drawer);
+    });
+    aside.appendChild(stack);
+    if (house) dialog(aside);
+    var want = cab.tabFocus || cab.drawerFocus;
+    cab.tabFocus = "";
+    cab.drawerFocus = "";
+    if (want) {
       setTimeout(function () { /* the panel is in the page by now */
-        var tab = document.querySelector('.cab-tab[data-house="' + want + '"]');
+        var tab = document.querySelector('.cab-drawer-head[data-house="' + want + '"]');
         if (tab && !(document.activeElement && document.activeElement.closest && document.activeElement.closest(".dv-pad, .dv-loom, .dv-modal"))) {
-          try { tab.focus(); } catch (e) {}
+          try { tab.focus({ preventScroll: true }); } catch (e) {}
         }
       }, 0);
     }
@@ -1419,8 +1467,8 @@ window.CabPanel = function (host) {
       var slotName = cab.focus;
       cab.focus = "";
       setTimeout(function () { /* the panel is in the page by now */
-        var s = document.querySelector('.dv-rail [data-slot="' + slotName + '"]');
-        if (s && s.focus) { try { s.focus(); } catch (e) {} }
+        var sl = document.querySelector('.dv-rail [data-slot="' + slotName + '"]');
+        if (sl && sl.focus) { try { sl.focus(); } catch (e) {} }
       }, 0);
     }
     return aside;
