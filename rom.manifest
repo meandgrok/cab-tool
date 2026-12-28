@@ -14,5 +14,6 @@
   "description": "The cabinet for whatever file you are on. Reads and writes through THE FILE CABINET.",
   "producer_id": "cc",
   "producer": "CC",
-  "producer_chip": "cc"
+  "producer_chip": "cc",
+  "version": "0.1.1"
 }
