@@ -174,6 +174,37 @@ class SurfaceLayout(unittest.TestCase):
         self.assertEqual(code, 200, res)
         self.assertTrue(res["ok"])
 
+    def test_local_single_note_routes_match_note_id(self) -> None:
+        doc = make_rosedoc(self.surface / "my-files" / "single-note.rosedoc", "single note")
+        code, cab = get(self.cab_port, "/api/tfc/cabinets", c="local", p=str(doc))
+        self.assertEqual(code, 200, cab)
+        cab["notes"] = [{"house": "ab", "title": "Clue", "body": "first body"},
+                        {"house": "io", "title": "Other", "body": "other body"}]
+        code, saved = put(self.cab_port, "/api/tfc/cabinets", cab, c="local", p=str(doc))
+        self.assertEqual(code, 200, saved)
+        code, listed = get(self.cab_port, "/api/tfc/notes", c="local", p=str(doc))
+        self.assertEqual(code, 200, listed)
+        ids = {n["title"]: n.get("note_id") or n.get("id") for n in listed["notes"]}
+        clue = ids["Clue"]
+        self.assertTrue(clue, listed)
+
+        code, one = get(self.cab_port, "/api/tfc/note", c="local", p=str(doc), id=clue)
+        self.assertEqual(code, 200, one)
+        self.assertEqual(one["note"]["title"], "Clue")
+        self.assertEqual(get(self.cab_port, "/api/tfc/note", c="local", p=str(doc), id="n-missing")[0], 404)
+
+        code, upd = put(self.cab_port, "/api/tfc/note", {"id": clue, "body": "edited body"}, c="local", p=str(doc))
+        self.assertEqual(code, 200, upd)
+        code, one = get(self.cab_port, "/api/tfc/note", c="local", p=str(doc), id=clue)
+        self.assertEqual(one["note"]["body"], "edited body")
+        self.assertEqual(len(upd["notes"]), 2)
+
+        code, gone = put(self.cab_port, "/api/tfc/note", {"id": clue, "delete": True}, c="local", p=str(doc))
+        self.assertEqual(code, 200, gone)
+        self.assertEqual([n["title"] for n in gone["notes"]], ["Other"])
+        self.assertEqual(get(self.cab_port, "/api/tfc/note", c="local", p=str(doc), id=clue)[0], 404)
+        self.assertEqual(put(self.cab_port, "/api/tfc/note", {"id": clue, "delete": True}, c="local", p=str(doc))[0], 404)
+
     def test_local_loose_md_and_convert(self) -> None:
         loose = self.surface / "my-files" / "loose.md"
         code, doc = get(self.cab_port, "/api/where", path=str(loose))

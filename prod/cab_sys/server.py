@@ -432,6 +432,11 @@ def local_convert(rel: str) -> tuple[int, dict[str, Any]]:
     return 200, {"ok": True, "rel": str(dest), "name": dest.name, "local": True}
 
 
+def _note_has_id(n: dict[str, Any], nid: str) -> bool:
+    """Notes are stored with note_id (older rows may carry id); match either."""
+    return str(n.get("note_id") or "") == nid or str(n.get("id") or "") == nid
+
+
 def local_notes(pkg: Path, q: dict[str, str], body: dict[str, Any] | None, method: str) -> tuple[int, dict[str, Any]]:
     """Notes of a local package, read and written through the same cabinet library fileCAB uses."""
     if cabs_lib is None:
@@ -443,21 +448,21 @@ def local_notes(pkg: Path, q: dict[str, str], body: dict[str, Any] | None, metho
         nid = str(q.get("id") or "")
         if nid and q.get("_one"):
             for n in notes:
-                if str(n.get("id")) == nid:
+                if _note_has_id(n, nid):
                     return 200, {"ok": True, "note": n}
             return 404, {"ok": False, "error": "no such note"}
         return 200, {"ok": True, "count": len(notes), "notes": notes}
     body = body or {}
     nid = str(body.get("id") or q.get("id") or "")
     if body.get("delete"):
-        keep = [n for n in notes if str(n.get("id")) != nid]
+        keep = [n for n in notes if not _note_has_id(n, nid)]
         if len(keep) == len(notes):
             return 404, {"ok": False, "error": "no such note"}
         notes = keep
     elif nid:
         hit = False
         for i, n in enumerate(notes):
-            if str(n.get("id")) == nid:
+            if _note_has_id(n, nid):
                 notes[i] = {**n, **{k: v for k, v in body.items() if k not in ("base_rev",)}}
                 hit = True
         if not hit:
