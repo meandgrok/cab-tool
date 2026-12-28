@@ -540,8 +540,8 @@
     pin.classList.toggle("is-on", on);
     var want = on ? "unpin" : "pin";
     if (pin.getAttribute("data-ic") !== want) { pin.innerHTML = svg(want); pin.setAttribute("data-ic", want); }
-    pin.setAttribute("aria-label", on ? "Pinned: stop following is on. Click to follow again" : "Pin: stop following the active file");
-    pin.setAttribute("data-tip", on ? "Pinned · click to follow the active file again" : "Pin · stop following the active file");
+    pin.setAttribute("aria-label", on ? "Unpin cabinet" : "Pin cabinet to this file");
+    pin.setAttribute("data-tip", on ? "Unpin cabinet" : "Pin cabinet to this file");
     pin.setAttribute("data-tip-keys", "Ctrl+P");
   }
   function watchStrip() {
@@ -591,7 +591,7 @@
       if (e.key === "Escape") {
         if (shortcutsOpen()) { closeShortcuts(); return; }
         var wm = doc.getElementById("whereMenu");
-        if (wm && wm.open && wm.contains(e.target)) { wm.open = false; return; }
+        if (wm && wm.open) { wm.close(); return; }
       }
     });
   }

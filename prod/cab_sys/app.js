@@ -166,15 +166,23 @@
     pinned = !!on;
     pinEl.setAttribute("aria-pressed", pinned ? "true" : "false");
     pinEl.classList.toggle("is-on", pinned);
-    pinEl.textContent = pinned ? "Pinned" : "Pin";
-    pinEl.setAttribute("data-tip", pinned ? "Pinned · click to follow the active file again" : "Pin · stop following the active file");
+    var label = pinned ? "Unpin cabinet" : "Pin cabinet to this file";
+    if (window.CabLux && window.CabLux.svg) pinEl.innerHTML = window.CabLux.svg(pinned ? "unpin" : "pin");
+    pinEl.setAttribute("aria-label", label);
+    pinEl.setAttribute("data-tip", label);
     pinEl.setAttribute("data-tip-keys", "Ctrl+P");
   }
   pinEl.addEventListener("click", function () { setPin(!pinned); });
 
+  document.getElementById("whereCancel").addEventListener("click", function () { document.getElementById("whereMenu").close(); });
+  document.getElementById("whereMenu").addEventListener("click", function (e) {
+    if (e.target !== this) return;
+    var r = this.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) this.close();
+  });
   document.getElementById("whereForm").addEventListener("submit", function (e) {
     e.preventDefault();
-    document.getElementById("whereMenu").open = false;
+    document.getElementById("whereMenu").close();
     openPath(pathEl.value);
   });
   document.addEventListener("dragover", function (e) { e.preventDefault(); });
@@ -208,7 +216,7 @@
     where: function () { return where; },
     openWhere: function () {
       var m = document.getElementById("whereMenu");
-      m.open = true;
+      if (!m.open) m.showModal();
       try { pathEl.focus(); pathEl.select(); } catch (e) {}
     }
   };

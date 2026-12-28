@@ -1109,7 +1109,19 @@ window.CabPanel = function (host) {
             render();
           }, "note on this");
         }
-        meta.appendChild(dvTools(function () { openNote(house, note); }, function () { dropNote(note); }, on));
+        var slipTools = dvTools(function () { openNote(house, note); }, function () { dropNote(note); }, on);
+        slipTools.classList.add("dv-slip-tools");
+        var slipBtns = slipTools.querySelectorAll("button");
+        var slipSpecs = on ? [["noteOn", "Note on this"], ["edit", "Edit note"], ["drop", "Drop note"]] : [["edit", "Edit note"], ["drop", "Drop note"]];
+        slipSpecs.forEach(function (spec, i) {
+          var b = slipBtns[i];
+          if (!b || !window.CabLux || !window.CabLux.svg) return;
+          b.classList.add("dv-slip-ic");
+          b.innerHTML = window.CabLux.svg(spec[0]);
+          b.setAttribute("aria-label", spec[1]);
+          b.setAttribute("data-tip", spec[1]);
+        });
+        meta.appendChild(slipTools);
       }
       slip.appendChild(meta);
       blk.appendChild(slip);

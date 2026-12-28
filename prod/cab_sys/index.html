@@ -16,19 +16,22 @@
     <button type="button" class="rw-cart-btn" id="cartBtn" aria-haspopup="menu" aria-expanded="false" aria-label="sideCAB menu" data-tip="sideCAB menu"></button>
     <span class="title dex-shell-mark rw-win-title" id="capTitle" data-shell-stamp="ON FILE">sideCAB</span>
     <span class="spacer"></span>
-    <button type="button" id="pin" aria-pressed="false" data-tip="Pin · stop following the active file" data-tip-keys="Ctrl+P">Pin</button>
+    <button type="button" id="pin" class="cab-pin-btn" aria-pressed="false" aria-label="Pin cabinet to this file" data-tip="Pin cabinet to this file" data-tip-keys="Ctrl+P"><svg class="rw-ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5.5 3 3v1.5H7v-1.5l3-3Z"/><path d="M12 14v6"/></svg></button>
     <span class="dex-shell-tape" aria-hidden="true"></span>
     <div data-deck-window-controls></div>
   </header>
   <div class="app" id="app"></div>
   <section class="wh" id="helper" hidden></section>
-  <details class="where-menu" id="whereMenu">
-    <summary data-tip="Open a file by typing or pasting its path">Open by path…</summary>
+  <dialog class="where-menu rw-dialog" id="whereMenu" aria-labelledby="whereTitle">
+    <h3 class="rw-dialog-title" id="whereTitle">Open by path…</h3>
     <form class="where" id="whereForm">
       <input id="wherePath" type="text" spellcheck="true" autocomplete="off" placeholder="paste or drop a file path" aria-label="File path" />
-      <button type="submit">Open</button>
+      <div class="rw-dialog-row">
+        <button type="button" class="rw-btn-quiet" id="whereCancel">Cancel</button>
+        <button type="submit" class="rw-btn-primary">Open</button>
+      </div>
     </form>
-  </details>
+  </dialog>
   <p class="status" id="status" role="status" aria-live="polite"></p>
   <script src="cab-lux.js?v=20261227-lux1"></script>
   <script src="cab-panel.js?v=20261213-peek"></script>

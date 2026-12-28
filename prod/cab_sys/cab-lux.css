@@ -396,3 +396,55 @@ body.lux .cab-acts.is-float .rw-action-btn {
 }
 body.lux .cab-drawers:has(> .cab-acts.is-float) > .cab-drawer:first-child > .cab-drawer-head { padding-right: 46px; }
 body.lux .cab-drawers:has(> .cab-acts.is-float #pinCanvas:not([hidden])) > .cab-drawer:first-child > .cab-drawer-head { padding-right: 78px; }
+
+/* ---------- CAB_NOTE_CARDS 20261227: pinned slips read as note cards ---------- */
+body.lux .dv-slip {
+  position: relative; margin: 0 0 10px; padding: 10px 12px 9px 30px;
+  border-radius: 10px;
+  border: 1px solid var(--dex-role-edge-soft, var(--cb-cap-rule));
+  background: color-mix(in srgb, var(--cb-ink) 4.5%, var(--cb-bg, transparent));
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--cb-ink) 6%, transparent), 0 6px 16px rgba(0, 0, 0, 0.10);
+}
+body.lux .dv-slip::before {
+  content: ""; position: absolute; left: 11px; top: 13px; width: 12px; height: 12px;
+  background: currentColor; opacity: .55;
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M9 4h6l-1 5.5 3 3v1.5H7v-1.5l3-3Z'/><path d='M12 14v6'/></svg>") center / contain no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M9 4h6l-1 5.5 3 3v1.5H7v-1.5l3-3Z'/><path d='M12 14v6'/></svg>") center / contain no-repeat;
+}
+body.lux .dv-slip-title { font-weight: 600; }
+body.lux .dv-slip-tools { gap: 2px; }
+body.lux .dv-slip-tools .dv-slip-ic {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: 7px; background: transparent; box-shadow: none; text-decoration: none;
+  color: var(--cb-mute); cursor: pointer;
+}
+body.lux .dv-slip-tools .dv-slip-ic .rw-ic { width: 14px; height: 14px; }
+body.lux .dv-slip-tools .dv-slip-ic:hover { background: var(--dex-role-select, rgba(223, 180, 96, 0.13)); color: var(--cb-ink); }
+body.lux .dv-slip-tools .dv-drop.dv-slip-ic:hover { color: var(--cab-danger, var(--cab-house-ab-ink)); }
+
+/* ---------- CAB_GHOST_PIN 20261227: borderless quiet ghost icons in the top chrome ---------- */
+body.lux #pin {
+  width: 28px; height: 28px; padding: 0; justify-content: center; border: 0; border-radius: 8px;
+  background: transparent; color: var(--dex-role-bar-ink, var(--cb-cap-ink));
+}
+body.lux #pin .rw-ic { width: 16px; height: 16px; }
+body.lux #pin:hover { background: var(--dex-role-select, rgba(223, 180, 96, 0.13)); }
+body.lux #pin.is-on { border: 0; background: var(--dex-role-select, rgba(223, 180, 96, 0.13)); color: var(--cab-bronze-ink); }
+body.lux header.rw-win-bar > .cab-acts .rw-overflow-btn {
+  border: 0; border-radius: 8px; background: transparent; color: var(--dex-role-bar-ink, var(--cb-cap-ink));
+}
+body.lux header.rw-win-bar > .cab-acts .rw-overflow-btn:hover,
+body.lux header.rw-win-bar > .cab-acts .rw-overflow-btn[aria-expanded="true"] { background: var(--dex-role-select, rgba(223, 180, 96, 0.13)); }
+body.lux .cab-acts.is-float .rw-action-btn { border: 0; border-radius: 8px; background: transparent; }
+body.lux .cab-acts.is-float .rw-action-btn:hover,
+body.lux .cab-acts.is-float .rw-action-btn[aria-expanded="true"] { background: var(--dex-role-select, rgba(223, 180, 96, 0.13)); }
+
+/* ---------- open by path lives in a custom dialog, not the footer ---------- */
+dialog.where-menu.rw-dialog { border-top: 1px solid var(--cab-rim); color: var(--cab-menu-ink); }
+dialog.where-menu:not([open]) { display: none; }
+body.lux dialog.where-menu .where { display: flex; flex-direction: column; gap: 0; padding: 0; }
+body.lux dialog.where-menu .where input { width: 100%; box-sizing: border-box; }
+body.lux .rw-btn-quiet {
+  border: 1px solid var(--dex-role-btn-edge, var(--cb-btn-rule)); border-radius: var(--dex-role-radius-ctrl, 9px);
+  background: transparent; color: var(--cab-menu-ink); box-shadow: none; cursor: pointer;
+}

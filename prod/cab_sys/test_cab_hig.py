@@ -108,6 +108,22 @@ class DrawerTests(unittest.TestCase):
         self.assertIn("is-float", lux)
         self.assertIn("CAB_TOP_ACTIONS 20261227", css)
 
+    def test_five_hig_slips(self):
+        html = read("index.html")
+        app = read("app.js")
+        css = read("cab-lux.css")
+        panel = read("cab-panel.js")
+        self.assertIn('id="pin" class="cab-pin-btn"', html)
+        self.assertNotIn(">Pin</button>", html)
+        self.assertIn('"Unpin cabinet" : "Pin cabinet to this file"', app)
+        self.assertNotIn('pinned ? "Pinned" : "Pin"', app)
+        self.assertIn('<dialog class="where-menu rw-dialog"', html)
+        self.assertNotIn('<details class="where-menu"', html)
+        self.assertIn("showModal()", app)
+        self.assertIn("CAB_NOTE_CARDS 20261227", css)
+        self.assertIn("CAB_GHOST_PIN 20261227", css)
+        self.assertIn("dv-slip-tools", panel)
+
 if __name__ == "__main__":
     unittest.main()
 
