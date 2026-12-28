@@ -99,6 +99,15 @@ class DrawerTests(unittest.TestCase):
         self.assertIn("document.title = capEl.textContent", app)
         self.assertNotIn('"CAB · " + name', app)
 
+    def test_overflow_lives_in_the_title_bar(self):
+        panel = read("cab-panel.js")
+        lux = read("cab-lux.js")
+        css = read("cab-lux.css")
+        self.assertNotIn("cab-stack-bar", panel)
+        self.assertIn("header.rw-win-bar", lux)
+        self.assertIn("is-float", lux)
+        self.assertIn("CAB_TOP_ACTIONS 20261227", css)
+
 if __name__ == "__main__":
     unittest.main()
 

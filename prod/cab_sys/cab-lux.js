@@ -491,10 +491,12 @@
   function strip() {
     var app = doc.getElementById("app");
     if (!app) return;
-    var bar = app.querySelector(".cab-bar");
-    var host = bar || app;
+    var header = doc.querySelector("header.rw-win-bar");
+    var shown = headerShown();
+    var drawers = app.querySelector(".cab-drawers");
+    var host = shown && header ? header : (drawers || app);
     var old = doc.getElementById("cabActs");
-    if (old && old.parentNode === host) { syncPin(old); return; }
+    if (old && old.parentNode === host) { placeActs(old, host, shown); syncPin(old); return; }
     if (old) old.remove();
     var acts = doc.createElement("div");
     acts.className = "cab-acts"; acts.id = "cabActs";
@@ -510,8 +512,22 @@
     more.innerHTML = svg("more");
     more.addEventListener("click", function () { overflowMenu(more); });
     acts.appendChild(more);
-    if (bar) bar.appendChild(acts); else app.insertBefore(acts, app.firstChild);
+    placeActs(acts, host, shown);
     syncPin(acts);
+  }
+  function placeActs(acts, host, shown) {
+    if (shown) {
+      var pin = host.querySelector("#pin");
+      var controls = host.querySelector("[data-deck-window-controls]");
+      var before = controls || (pin ? pin.nextSibling : null);
+      if (acts.parentNode !== host || (pin && acts.previousElementSibling !== pin)) {
+        if (before) host.insertBefore(acts, before); else host.appendChild(acts);
+      }
+      acts.classList.remove("is-float");
+    } else {
+      if (acts.parentNode !== host) host.appendChild(acts);
+      acts.classList.add("is-float");
+    }
   }
   function syncPin(acts) {
     var pin = acts.querySelector("#pinCanvas");
@@ -538,7 +554,7 @@
       setTimeout(function () { queued = false; strip(); }, 0);
     }).observe(app, { childList: true, subtree: true });
     new MutationObserver(function () { var a = doc.getElementById("cabActs"); if (a) syncPin(a); }).observe(doc.getElementById("pin"), { attributes: true });
-    var resync = function () { var a = doc.getElementById("cabActs"); if (a) syncPin(a); };
+    var resync = function () { strip(); };
     new MutationObserver(resync).observe(doc.documentElement, { attributes: true, attributeFilter: ["data-rosewood-hosted", "data-cab-dock"] });
     var head = doc.querySelector("header.rw-win-bar");
     if (head) new MutationObserver(resync).observe(head, { attributes: true, attributeFilter: ["style", "class", "hidden"] });

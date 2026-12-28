@@ -374,3 +374,25 @@ body.lux .cab-drawer-body {
 body.lux .cab-drawer-body > .cab-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 @keyframes cab-drawer-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { body.lux .cab-drawer-body { animation: none; } }
+
+/* ---------- CAB_TOP_ACTIONS 20261227: no empty strip under the title bar ---------- */
+body.lux .cab-stack-bar { display: none; }
+body.lux header.rw-win-bar > .cab-acts { margin-left: 0; gap: 6px; }
+body.lux header.rw-win-bar > .cab-acts .rw-overflow-btn {
+  width: 28px; height: 28px; border-radius: 999px;
+  border: 1px solid var(--dex-role-btn-edge, var(--cb-btn-rule));
+  color: inherit;
+}
+body.lux .cab-drawers { position: relative; }
+body.lux #app { position: relative; }
+body.lux .cab-acts.is-float {
+  position: absolute; top: 7px; right: 8px; z-index: 5; margin: 0; padding: 0; gap: 4px;
+}
+body.lux .cab-acts.is-float .rw-action-btn {
+  width: 28px; height: 28px; border-radius: 999px;
+  border: 1px solid var(--dex-role-btn-edge, var(--cb-btn-rule));
+  background: var(--dex-role-bar, var(--cb-cap-bg));
+  color: var(--cb-ink);
+}
+body.lux .cab-drawers:has(> .cab-acts.is-float) > .cab-drawer:first-child > .cab-drawer-head { padding-right: 46px; }
+body.lux .cab-drawers:has(> .cab-acts.is-float #pinCanvas:not([hidden])) > .cab-drawer:first-child > .cab-drawer-head { padding-right: 78px; }

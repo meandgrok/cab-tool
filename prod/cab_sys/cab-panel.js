@@ -1430,8 +1430,6 @@ window.CabPanel = function (host) {
     var aside = el("aside", "sidecar dv-rail cab-stack");
     aside.setAttribute("data-house", house || "none");
     aside.title = "";
-    var bar = el("div", "cab-bar cab-stack-bar");
-    aside.appendChild(bar);
     paintStaleNote(aside);
     var stack = el("div", "cab-drawers");
     stack.addEventListener("keydown", drawerKeys);
