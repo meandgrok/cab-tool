@@ -45,6 +45,7 @@
   function render() {
     draw();
     if (helper) helper.paint();
+    releaseHeldDeskSoon(); /* SIDECAB_UNSAVED 20261228: a save, confirm or cancel may have settled the edit */
   }
 
   /* CAB_HEADER 20261213: one title. Docked, the Surface's dock bar shows it (the slim header is hidden);
@@ -121,11 +122,97 @@
     app.appendChild(panel.paintCab());
   }
 
+  /* SIDECAB_UNSAVED 20261228: a desk selection (a clear or a switch to another item) must never throw away
+     text she typed into sideCAB but has not confirmed yet. cab.dirty only turns on once a change is filed,
+     so an open edit form (meta / stamp dialog, note slip, TPS event, CU loom, word helper) is checked too. */
+  function txt(v) { return v == null ? "" : String(v); }
+  function sameValue(a, b) {
+    if (typeof a === "boolean" || typeof b === "boolean") return !!a === !!b;
+    return txt(a) === txt(b);
+  }
+  function helperHasTyped() {
+    var root = document.getElementById("helper");
+    if (!root || root.hidden) return false;
+    var boxes = root.querySelectorAll("textarea, .wh-slots input");
+    for (var i = 0; i < boxes.length; i++) if (String(boxes[i].value || "").trim()) return true;
+    return !!root.querySelector(".wh-plan, .wh-prop"); /* a proposal waiting for Apply or Discard */
+  }
+  function openFormHasChanges() {
+    var ui = cab.ui, dr = cab.draft, data = cab.data;
+    if (!data) return false;
+    if (ui && ui.dlg && dr) {
+      if (ui.dlg.kind === "meta") {
+        var f = dr.field || {};
+        var was = f.edit >= 0 ? (((data[ui.dlg.house] || {}).fields || [])[f.edit] || null) : null;
+        if (!was) { if (txt(f.label).trim() || txt(f.value).trim() || f.value === true) return true; }
+        else if (!sameValue(f.label || "", was.label || "") || !sameValue(f.value, was.value) ||
+                 (f.type || "input") !== (was.type || "input")) return true;
+      } else if (ui.dlg.kind === "stamp") {
+        var s = dr.stamp || {};
+        var prev = s.edit >= 0 ? (((data.tps || {}).stamps || [])[s.edit] || null) : null;
+        if (!prev) {
+          /* a new stamp starts at "now" (minute precision) and grain day */
+          if (txt(s.title).trim() || (s.grain || "day") !== "day") return true;
+          if (s.at && Math.abs(unixToMinute(s.at) - unixToMinute(Date.now() / 1000)) > 1) return true;
+        }
+        else if (txt(s.title) !== txt(prev.title) || txt(s.grain || "day") !== txt(prev.grain || "day") ||
+                 unixToMinute(s.at) !== unixToMinute(prev.at)) return true;
+      }
+    }
+    if (ui && ui.note && dr && dr.note) {
+      var n = dr.note, o = n.edit && typeof n.edit === "object" ? n.edit : null;
+      if (!o) {
+        if ([n.title, n.classification, n.body, n.pins, n.threads, n.on].some(function (v) { return txt(v).trim(); })) return true;
+      } else {
+        var oPins = (o.pins || []).join(", ");
+        var oThreads = (o.threads || []).map(function (t) { return (t.rel || "") + " " + (t.word || ""); }).join("\n");
+        if (txt(n.title) !== txt(o.title) || txt(n.classification) !== txt(o.classification) || txt(n.body) !== txt(o.body) ||
+            txt(n.on) !== txt(o.on) || txt(n.pins) !== oPins || txt(n.threads) !== oThreads) return true;
+      }
+    }
+    if (ui && ui.era) {
+      var e = ui.era, oe = null;
+      if (e.edit) (cab.eras || []).forEach(function (x) { if (x.id === e.edit) oe = x; });
+      if (!oe) { if ([e.title, e.code, e.perspective, e.body].some(function (v) { return txt(v).trim(); })) return true; }
+      else if (txt(e.title) !== txt(oe.title) || txt(e.code) !== txt(oe.code) ||
+               txt(e.perspective) !== txt(oe.perspective) || txt(e.body) !== txt(oe.body)) return true;
+    }
+    if (dr && dr.loom && [dr.loom.from, dr.loom.rel, dr.loom.to].some(function (v) { return txt(v).trim(); })) return true;
+    return helperHasTyped();
+  }
+  function unixToMinute(ts) { var n = Number(ts); return isNaN(n) ? 0 : Math.floor(n / 60); }
+  function hasUnsavedEdits() {
+    if (cab.dirty) return true;
+    try { return openFormHasChanges(); } catch (e) { return true; } /* unsure: keep her text */
+  }
+
+  /* A desk selection held back by unsaved edits. Once she confirms or cancels the edit (and nothing else is
+     unsaved), sideCAB catches up to the latest held selection, so sync resumes without another click. */
+  var heldDesk = null; /* null: nothing held; {path}: the latest desk selection sideCAB held back */
+  var heldTimer = null;
+  function holdDesk(path) { heldDesk = { path: String(path || "") }; }
+  function releaseHeldDesk() {
+    if (!heldDesk || pinned || hasUnsavedEdits()) return;
+    var next = heldDesk.path;
+    heldDesk = null;
+    if (!next) { clearFromDesk(); return; }
+    openPath(next, true);
+  }
+  function releaseHeldDeskSoon() {
+    if (!heldDesk || heldTimer) return;
+    heldTimer = setTimeout(function () { heldTimer = null; releaseHeldDesk(); }, 0);
+  }
+  ["click", "input", "change", "keyup", "submit"].forEach(function (t) {
+    document.addEventListener(t, releaseHeldDeskSoon, true);
+  });
+
   function openPath(raw, fromDesk) {
     raw = String(raw || "").trim();
     if (!raw) return;
     if (fromDesk && pinned) return;
-    if (where && where.path === raw) return;
+    if (fromDesk && where && hasUnsavedEdits()) { holdDesk(raw); return; } /* SIDECAB_UNSAVED 20261228 */
+    if (where && where.path === raw) { if (fromDesk) heldDesk = null; return; }
+    heldDesk = null; /* this selection (or a path she opened herself) supersedes a held one */
     var go = function () {
       api("/api/where?path=" + encodeURIComponent(raw)).then(function (j) {
         if (!j.ok) {
@@ -152,7 +239,8 @@
   /* SIDECAB_SELECT 20261228: {desk: "cc.srf", t: "active", path: ""} means the front ROM cleared its selection.
      Go back to the neutral prompt, unless pinned or there are unsaved cabinet edits. */
   function clearFromDesk() {
-    if (pinned || !where || cab.dirty) return;
+    if (pinned || !where) return;
+    if (hasUnsavedEdits()) { holdDesk(""); return; } /* SIDECAB_UNSAVED 20261228: keep unconfirmed typed text */
     where = null;
     pathEl.value = "";
     cab.data = null; cab.dirty = false; cab.draft = null; cab.rel = ""; cab.ui = null; cab.eras = [];
@@ -163,6 +251,7 @@
 
   function fileIt() {
     if (!where || where.kind !== "md") return;
+    heldDesk = null;
     say("filing…");
     api("/api/tfc/convert?c=" + encodeURIComponent(where.c) + "&p=" + encodeURIComponent(where.p), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
       .then(function (j) {
@@ -195,6 +284,7 @@
   document.getElementById("whereForm").addEventListener("submit", function (e) {
     e.preventDefault();
     document.getElementById("whereMenu").close();
+    heldDesk = null; /* she chose a path herself */
     openPath(pathEl.value);
   });
   document.addEventListener("dragover", function (e) { e.preventDefault(); });
