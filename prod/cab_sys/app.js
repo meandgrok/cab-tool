@@ -149,6 +149,18 @@
     if (cab.dirty) panel.saveCab().then(go); else go();
   }
 
+  /* SIDECAB_SELECT 20261228: {desk: "cc.srf", t: "active", path: ""} means the front ROM cleared its selection.
+     Go back to the neutral prompt, unless pinned or there are unsaved cabinet edits. */
+  function clearFromDesk() {
+    if (pinned || !where || cab.dirty) return;
+    where = null;
+    pathEl.value = "";
+    cab.data = null; cab.dirty = false; cab.draft = null; cab.rel = ""; cab.ui = null; cab.eras = [];
+    state.cid = ""; state.selected = "";
+    say("");
+    render();
+  }
+
   function fileIt() {
     if (!where || where.kind !== "md") return;
     say("filing…");
@@ -201,7 +213,8 @@
   window.addEventListener("message", function (e) {
     if (window.parent === window || e.source !== window.parent) return;
     var d = e.data || {};
-    if (d.desk !== "cc.srf" || d.t !== "active" || !d.path) return;
+    if (d.desk !== "cc.srf" || d.t !== "active") return;
+    if (!d.path) { clearFromDesk(); return; } /* SIDECAB_SELECT 20261228: the front ROM has nothing selected */
     openPath(d.path, true);
   });
   window.addEventListener("beforeunload", function (e) {
