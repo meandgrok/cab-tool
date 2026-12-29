@@ -611,8 +611,9 @@ window.CabPanel = function (host) {
     else sec.fields.push(item);
     cab.draft.field = { edit: -1, type: "input", label: "", value: "" };
     ui().dlg = null;
-    say(editing ? "kept " + label : "filed " + label);
-    fileCab();
+    var said = editing ? "kept " + label : "filed " + label;
+    /* Only say it once the save really succeeded; a refused save says "Not saved" instead. */
+    Promise.resolve(fileCab()).then(function (ok) { if (ok) say(said); });
   }
 
   function commitStamp() {
@@ -729,8 +730,8 @@ window.CabPanel = function (host) {
     else cab.data.notes.push(item);
     cab.draft.note = blankNote();
     ui().note = "";
-    say((at >= 0 ? "kept " : "pinned ") + title);
-    fileCab();
+    var saidNote = (at >= 0 ? "kept " : "pinned ") + title;
+    Promise.resolve(fileCab()).then(function (ok) { if (ok) say(saidNote); });
   }
 
   function dropNote(note) {
