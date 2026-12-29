@@ -1417,11 +1417,11 @@ window.CabPanel = function (host) {
       if (!j || !j.ok) {
         j = j || {};
         var message = j.error || "could not file the event";
-        say("Not saved: " + message, true);
         cab.eventError = message;
         cab.pendingEvent = { list: list, msg: msg };
         if (submittedEra && !ui().era) ui().era = submittedEra;
         render();
+        say("Not saved: " + message, true, !!document.getElementById("cabEventError"));
         return;
       }
       cab.eventError = "";
@@ -1437,8 +1437,8 @@ window.CabPanel = function (host) {
       if (erasPath() !== p) return;
       cab.eventError = "the cabinet did not answer";
       cab.pendingEvent = { list: list, msg: msg };
-      say("Not saved: the cabinet did not answer. Your text is still here.", true);
       render();
+      say("Not saved: the cabinet did not answer. Your text is still here.", true, !!document.getElementById("cabEventError"));
     });
   }
   function openEra(era) {
@@ -1588,11 +1588,7 @@ window.CabPanel = function (host) {
         var pendingEvent = cab.pendingEvent;
         eventBox.appendChild(dvBtn("Try again", "ghost", function () { saveEras(pendingEvent.list, pendingEvent.msg); }));
         eventBox.appendChild(dvBtn("Discard event changes", "ghost", function () {
-          host.formGuard(function () {
-            cab.eventError = ""; cab.pendingEvent = null;
-            ui().era = null;
-            render();
-          }, true);
+          host.formGuard(function () { discardUnsaved(); }, true);
         }));
       }
       aside.appendChild(eventBox);
@@ -2055,7 +2051,11 @@ window.CabPanel = function (host) {
       cab.stale = true;
       cab.staleMsg = cab.saveError;
     }
-    say("Not saved: " + cab.saveError, true);
+  }
+
+  function announceRefusal() {
+    if (!cab.saveError) return;
+    say("Not saved: " + cab.saveError, true, !!document.getElementById("cabSaveError"));
   }
 
   function restoreSubmission(sub) {
@@ -2104,7 +2104,8 @@ window.CabPanel = function (host) {
           cab.saving = false;
           failedSave(j.error, j);
           restoreSubmission(first);
-          if (cab.open) render();
+          render();
+          announceRefusal();
           return false;
         }
         var newer = cabSaveAgain || (cab.editVersion || 0) !== version;
@@ -2136,7 +2137,8 @@ window.CabPanel = function (host) {
         if (state.cid === cid && cab.rel === rel) {
           failedSave("the cabinet did not answer. Your text is still here.", null);
           restoreSubmission(first);
-          if (cab.open) render();
+          render();
+          announceRefusal();
         }
         return false;
       });
@@ -2155,8 +2157,14 @@ window.CabPanel = function (host) {
     cab.saveError = "";
     cab.restoredRefusal = false;
     cab.clashes = [];
+    cab.eventError = "";
+    cab.pendingEvent = null;
+    submitting = null;
+    activeSubmission = null;
+    cab.focus = "";
     cab.draft = null;
     cab.ui = null;
+    say("");
     render();
     if (cab.data) loadCab();
   }
@@ -2165,10 +2173,26 @@ window.CabPanel = function (host) {
   function resetForms() {
     if (!cab.data) return;
     guarded(closeForms);
-    if (cab.draft) cab.draft.loom = { from: "", rel: "", to: "" };
+    blankDrafts();
+    cab.ui = null;
+    cab.focus = "";
     cab.pendingEvent = null;
     cab.eventError = "";
+    if (cab.dirty && cab.base) {
+      cab.data = cloneCab(cab.base);
+      cab.dirty = false;
+      cab.stale = false;
+      cab.staleMsg = "";
+      cab.clashes = [];
+    }
     if (!cab.dirty) { cab.saveError = ""; cab.restoredRefusal = false; }
+    submitting = null;
+    activeSubmission = null;
+  }
+
+  function clearSubmissions() {
+    submitting = null;
+    activeSubmission = null;
   }
   function saveShortcut() {
     if (!cab.data || cab.saving) return;
@@ -2191,5 +2215,6 @@ window.CabPanel = function (host) {
     if (cab.dirty) { activeSubmission = null; saveCab(); }
   }
   return { paintCab: paintCab, loadCab: loadCab, saveCab: saveCab, blankDrafts: blankDrafts,
-           resetForms: resetForms, saveShortcut: saveShortcut, discardUnsaved: discardUnsaved };
+           resetForms: resetForms, saveShortcut: saveShortcut, discardUnsaved: discardUnsaved,
+           clearSubmissions: clearSubmissions };
 };

@@ -364,6 +364,14 @@ class SafeLocal(unittest.TestCase):
             with self.subTest(action=name):
                 card = self.sc.card(self.connected)
                 before = snapshot(card)
+                if self.connected and name in ("edit note", "remove note"):
+                    code, doc = action(self.sc, card, name)
+                    self.assertEqual(code, 400, doc)
+                    self.assertFalse(doc.get("ok"), doc)
+                    self.assertIn("read-only", doc.get("error", ""))
+                    clean = lambda d: {k: v for k, v in d.items() if k != ".cabinet.lock"}
+                    self.assertEqual(clean(snapshot(card)), clean(before))
+                    continue
                 if self.connected and name == "note route delete":
                     code, doc = action(self.sc, card, "note route add")
                     self.assertEqual(code, 200, doc)
@@ -396,6 +404,20 @@ class SafeLocal(unittest.TestCase):
                 elif not (self.connected and name in ("edit note", "remove note")):
                     clean = lambda d: {k: v for k, v in d.items() if k != ".cabinet.lock"}
                     self.assertNotEqual(clean(snapshot(card)), clean(before), "the action changed nothing")
+
+    def test_refusal_names_sidecab(self):
+        card = self.sc.card(self.connected)
+        with (card / "meta.yaml").open("ab") as f:
+            f.write(b"duplicate: one\nduplicate: two\n")
+        _, v = self.sc.get(card)
+        v["io"]["fields"][0]["value"] = "changed"
+        for code, doc in (
+            self.sc.put(card, v),
+            self.sc.req("PUT", "/api/eras", {"eras": [{"title": "event"}]}, path=str(card)),
+        ):
+            self.assertEqual(code, 400, doc)
+            self.assertIn("sideCAB can't safely change", doc["error"])
+            self.assertNotIn("datBOX can't safely change", doc["error"])
 
     def test_connected_chip_notes(self):
         if not self.connected:
@@ -530,6 +552,78 @@ class SafeLocal(unittest.TestCase):
 
 class SafeConnected(SafeLocal):
     connected = True
+
+    def test_old_connected_notes_refuse_edits_and_deletes(self):
+        import copy
+        for kind in ("cabinet.notes", "orphan chip"):
+            with self.subTest(kind=kind):
+                card = self.sc.card(True)
+                if kind == "orphan chip":
+                    code, doc = action(self.sc, card, "note route add")
+                    self.assertEqual(code, 200, doc)
+                    for m in (self.sc.mypi / "blotters").glob("**/*.chip"):
+                        m.unlink()
+                code, doc = self.sc.put(card, {"house": "io", "title": "Editable", "body": "editable"}, "note", "POST")
+                self.assertEqual(code, 200, doc)
+                _, v = self.sc.get(card)
+                title = "First note" if kind == "cabinet.notes" else "Routed note"
+                old = next(n for n in v["notes"] if n.get("title") == title)
+                self.assertTrue(old.get("old"))
+
+                def everything():
+                    base = self.sc.tmp / "surface"
+                    return {k: b for k, b in snapshot(base).items()
+                            if not k.startswith("roms/") and not k.endswith(".cabinet.lock")}
+
+                before = everything()
+                requests = []
+                for key in ("id", "note_id"):
+                    if not old.get(key):
+                        continue
+                    nid = old[key]
+                    for route in ("note", "notes"):
+                        requests.append((route, {"id": nid, "title": "route title", "body": "changed",
+                                                 "house": "io", "base_rev": old.get("rev")}))
+                        requests.append((route, {"id": nid, "delete": True, "base_rev": old.get("rev")}))
+                    requests.append(("note", {"note_id": nid, "title": "alt title", "body": "changed", "house": "io"}))
+
+                edited = copy.deepcopy(v)
+                next(n for n in edited["notes"] if n["id"] == old["id"])["body"] = "changed list"
+                requests.append(("cabinets", edited))
+                flagged = copy.deepcopy(edited)
+                next(n for n in flagged["notes"] if n["id"] == old["id"]).pop("old")
+                flagged["io"]["fields"][0]["value"] = "must not be saved either"
+                requests.append(("cabinets", flagged))
+                removed = copy.deepcopy(v)
+                removed["notes"] = [n for n in removed["notes"] if n["id"] != old["id"]]
+                requests.append(("cabinets", removed))
+                requests.append(("cabinets", {"notes": removed["notes"]}))
+
+                for route, body in requests:
+                    with self.subTest(route=route, body=body if route != "cabinets" else "cabinet"):
+                        code, doc = self.sc.put(card, body, route, "PUT" if route == "cabinets" else "POST")
+                        self.assertEqual(code, 400, doc)
+                        self.assertFalse(doc.get("ok"), doc)
+                        self.assertIn("read-only", doc.get("error", ""))
+                        self.assertIn("Nothing was saved", doc.get("error", ""))
+                        self.assertEqual(everything(), before)
+
+                code, doc = self.sc.req("POST", "/api/tfc/note", {"delete": True},
+                                        **self.sc.handle(card), id=old["id"])
+                self.assertEqual(code, 400, doc)
+                self.assertEqual(everything(), before)
+
+                # Unchanged old notes may travel with other edits; editable notes and helper additions still work.
+                _, v = self.sc.get(card)
+                editable = next(n for n in v["notes"] if n.get("title") == "Editable")
+                editable["body"] = "changed editable"
+                code, doc = self.sc.put(card, v)
+                self.assertEqual(code, 200, doc)
+                code, doc = self.sc.propose(card, {"op": "note", "house": "io", "title": "Helper note", "body": "helper"})
+                self.assertEqual(code, 200, doc)
+                _, after = self.sc.get(card)
+                self.assertIn(old, after["notes"])
+                self.assertTrue(any(n.get("title") == "Helper note" for n in after["notes"]), after["notes"])
 
 
 class OldSharedLibrary(unittest.TestCase):

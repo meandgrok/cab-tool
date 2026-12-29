@@ -141,6 +141,7 @@ window.CabHelper = function (host) {
     return [o.op, ""];
   }
 
+  var helperGen = 0;
   function send() {
     var msg = hs.text.trim();
     if (!msg || hs.busy || !visible()) return;
@@ -148,6 +149,7 @@ window.CabHelper = function (host) {
     hs.busy = true; hs.started = Date.now(); hs.err = ""; hs.warn = ""; hs.reply = ""; hs.ask = ""; hs.plan = null;
     hs.skipped = []; hs.done = "";
     hs.rel = cab.rel; hs.sent = msg;
+    var gen = helperGen;
     timer = setInterval(paint, 1000);
     paint();
     api("/api/helper", {
@@ -155,6 +157,7 @@ window.CabHelper = function (host) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: msg, path: w.path, name: w.name, house: cab.house || "io", cabinet: cab.data, model: hs.pick })
     }).then(function (j) {
+      if (gen !== helperGen) return;
       hs.busy = false; clearInterval(timer);
       if (!j.ok) { hs.err = j.error || "the helper did not answer"; paint(); return; }
       hs.secs = j.secs || 0; hs.modelUsed = j.model || "";
@@ -177,6 +180,7 @@ window.CabHelper = function (host) {
       if (j.down) checkStatus();
       paint();
     }).catch(function () {
+      if (gen !== helperGen) return;
       hs.busy = false; clearInterval(timer);
       hs.err = "CAB did not answer"; paint();
     });
@@ -727,5 +731,20 @@ window.CabHelper = function (host) {
     if (hadFocus) { ta.focus(); try { ta.setSelectionRange(sel[0], sel[1]); } catch (e) {} }
   }
 
-  return { paint: paint };
+  /* Collapsing the helper keeps what she typed, so it still counts as unsaved. */
+  function hasUnsaved() {
+    return !!(String(hs.text || "").trim() || (hs.plan && hs.plan.length) ||
+              String(ch.text || "").trim() || ch.prop);
+  }
+  function clearDrafts() {
+    helperGen += 1;
+    hs.text = ""; hs.plan = null; hs.reply = ""; hs.ask = ""; hs.err = ""; hs.warn = "";
+    hs.skipped = []; hs.done = ""; hs.picks = []; hs.busy = false;
+    ch.text = ""; ch.prop = null;
+    if (timer) { clearInterval(timer); timer = null; }
+    ch.gen += 1;
+    ch.busy = false;
+    chatReset();
+  }
+  return { paint: paint, hasUnsaved: hasUnsaved, clearDrafts: clearDrafts };
 };

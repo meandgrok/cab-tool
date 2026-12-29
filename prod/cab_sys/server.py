@@ -477,6 +477,103 @@ def _note_has_id(n: dict[str, Any], nid: str) -> bool:
     return str(n.get("note_id") or "") == nid or str(n.get("id") or "") == nid
 
 
+def old_note_refusal(note: dict[str, Any] | None = None) -> dict[str, Any]:
+    title = str((note or {}).get("title") or "")
+    which = f'"{title}" is an old note and is read-only' if title else "that old note is read-only"
+    return {"ok": False, "refused": True, "read_only": True,
+            "error": f"sideCAB can't change or delete this note: {which}. Nothing was saved."}
+
+
+def _ids(n: dict[str, Any]) -> set[str]:
+    return {str(n[k]) for k in ("id", "note_id") if n.get(k) not in (None, "")}
+
+
+def old_notes_for(pkg: Path, root: Path | None, hidden: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if root is None or cabs_lib is None or not cabs_lib.notechips.is_migrated(root):
+        return [], []
+    with connected_notes():
+        current = cabs_lib.read_cabinets(pkg, root).get("notes") or []
+        old = [n for n in current if isinstance(n, dict) and n.get("old")]
+        live = [n for n in current if isinstance(n, dict) and not n.get("old")]
+        if hidden and hasattr(cabs_lib, "_display_notes") and hasattr(cabs_lib, "_read"):
+            live_ids = set().union(*[_ids(n) for n in live]) if live else set()
+            known = set().union(*[_ids(n) for n in old]) if old else set()
+            for n in cabs_lib._display_notes(cabs_lib._read(pkg / "cabinet.notes")):
+                if not isinstance(n, dict):
+                    continue
+                ids = _ids(n)
+                if ids and not (ids & live_ids) and not (ids & known):
+                    old.append({**n, "old": True, "_hidden": True})
+                    known |= ids
+        return old, live
+
+
+def find_old_note(pkg: Path, root: Path | None, *requests: dict[str, Any]) -> dict[str, Any] | None:
+    if root is None:
+        return None
+    refs: set[str] = set()
+    for req in requests:
+        if isinstance(req, dict):
+            refs |= _ids(req)
+    if not refs:
+        return None
+    old, live = old_notes_for(pkg, root, hidden=True)
+    for n in old:
+        if refs & _ids(n):
+            return n
+    return None
+
+
+def old_note_list_refusal(pkg: Path, root: Path | None, body: Any) -> dict[str, Any] | None:
+    if root is None or not isinstance(body, dict) or "notes" not in body:
+        return None
+    rows = body.get("notes")
+    old, live = old_notes_for(pkg, root, hidden=True)
+    if not isinstance(rows, list):
+        visible = [n for n in old if not n.get("_hidden")]
+        return old_note_refusal(visible[0]) if visible else None
+    seen: set[int] = set()
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        ids = _ids(item)
+        matches = [i for i, n in enumerate(old) if ids & _ids(n)]
+        if not matches:
+            if item.get("old") or str(item.get("id") or "").startswith("old-"):
+                return old_note_refusal(item)
+            continue
+        i = matches[0]
+        n = old[i]
+        original = {k: v for k, v in n.items() if k != "_hidden"}
+        if len(matches) != 1 or i in seen or item != original:
+            return old_note_refusal(n)
+        seen.add(i)
+    for i, n in enumerate(old):
+        if not n.get("_hidden") and i not in seen:
+            return old_note_refusal(n)
+    return None
+
+
+def side_wording(doc: Any) -> Any:
+    """Name sideCAB in refusal messages, including those from a shared cabinet library.
+    Only message fields change; the card's own text stays as written."""
+    if isinstance(doc, list):
+        return [side_wording(x) for x in doc]
+    if not isinstance(doc, dict):
+        return doc
+    out = dict(doc)
+    for k, v in doc.items():
+        if k in ("error", "note_warnings", "warnings"):
+            if isinstance(v, str):
+                out[k] = v.replace("datBOX can't safely change ", "sideCAB can't safely change ")
+            elif isinstance(v, list):
+                out[k] = [x.replace("datBOX can't safely change ", "sideCAB can't safely change ")
+                          if isinstance(x, str) else x for x in v]
+        elif k in ("cabinet", "stashes") and isinstance(v, (dict, list)):
+            out[k] = side_wording(v)
+    return out
+
+
 def local_notes(pkg: Path, q: dict[str, str], body: dict[str, Any] | None, method: str) -> tuple[int, dict[str, Any]]:
     """Notes of a local package, read and written through the same cabinet library fileCAB uses."""
     if cabs_lib is None:
@@ -484,6 +581,12 @@ def local_notes(pkg: Path, q: dict[str, str], body: dict[str, Any] | None, metho
     root = local_root(pkg)
     cab = cabs_lib.read_cabinets(pkg, root)
     notes = list(cab.get("notes") or [])
+    if method != "GET":
+        old_hit = find_old_note(pkg, root, body or {}, {k: q[k] for k in ("id", "note_id") if k in q})
+        if old_hit is not None:
+            return 400, old_note_refusal(old_hit)
+        if isinstance(body, dict) and body.get("old"):
+            return 400, old_note_refusal(body)
     if method == "GET":
         nid = str(q.get("id") or "")
         if nid and q.get("_one"):
@@ -547,6 +650,9 @@ def local_route(method: str, rest: str, query: str, body: bytes | None) -> tuple
             doc = json.loads((body or b"{}").decode("utf-8"))
         except ValueError:
             return out(400, {"ok": False, "error": "bad json"})
+        refused = old_note_list_refusal(pkg, local_root(pkg), doc)
+        if refused:
+            return out(400, refused)
         res = cabs_lib.write_cabinets(pkg, doc, local_root(pkg))
         return out(200 if res.get("ok") else (409 if res.get("stale") else 400), res)
     if route in ("note", "notes"):
@@ -888,6 +994,9 @@ def connected_route(method: str, rest: str, query: str, body: bytes | None) -> t
         if route == "cabinets" and method == "GET":
             return encode_doc(200, cabs_lib.read_cabinets(pkg, root))
         if route == "cabinets" and method == "PUT":
+            refused = old_note_list_refusal(pkg, root, doc)
+            if refused:
+                return encode_doc(400, refused)
             res = cabs_lib.write_cabinets(pkg, doc, root)
             return encode_doc(200 if res.get("ok") else (409 if res.get("stale") else 400), res)
         if route in ("note", "notes"):
@@ -909,6 +1018,11 @@ def connected_route(method: str, rest: str, query: str, body: bytes | None) -> t
             if rest.startswith("note") and not rest.startswith("notes") and method == "GET":
                 q["_one"] = "1"
             if doc is not None and cabs_lib.notechips.is_migrated(root):
+                old_hit = find_old_note(pkg, root, doc, {k: q[k] for k in ("id", "note_id") if k in q})
+                if old_hit is not None:
+                    return encode_doc(400, old_note_refusal(old_hit))
+                if doc.get("old"):
+                    return encode_doc(400, old_note_refusal(doc))
                 nc = cabs_lib.notechips
                 merged = {**q, **doc}
                 nid = str(merged.get("id") or "")
@@ -1176,7 +1290,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _json(self, code: int, doc: dict[str, Any]) -> None:
-        self._send(code, json.dumps(doc, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+        self._send(code, json.dumps(side_wording(doc), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _pass(self, method: str) -> bool:
         u = urlparse(self.path)
@@ -1204,6 +1318,11 @@ class Handler(BaseHTTPRequestHandler):
             try:  # WWW_HOUSES 20261213: remember the labels and values she filed (never blocks the save)
                 suggest_lib.remember_cabinets(json.loads((body or b"{}").decode("utf-8")))
             except Exception:  # noqa: BLE001
+                pass
+        if b"datBOX can't safely change " in raw:
+            try:
+                raw = json.dumps(side_wording(json.loads(raw.decode("utf-8"))), ensure_ascii=False).encode("utf-8")
+            except ValueError:
                 pass
         self._send(code, raw, "application/json; charset=utf-8")
         return True

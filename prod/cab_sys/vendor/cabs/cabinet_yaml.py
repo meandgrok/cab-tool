@@ -759,7 +759,7 @@ def card_name(folder: Path) -> str:
 
 def refusal(folder: Path, name: str, reason: Any) -> UnsafeFile:
     return UnsafeFile(
-        f"datBOX can't safely change {name} on {card_name(folder)}: {reason}. "
+        f"sideCAB can't safely change {name} on {card_name(folder)}: {reason}. "
         "Nothing was saved. Fix that file by hand, then try again."
     )
 

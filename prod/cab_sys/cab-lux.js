@@ -167,6 +167,13 @@
     layer(stack); t.arm();
   }
 
+  function clearToasts() {
+    TOASTS.slice().forEach(function (t) { clearTimeout(t.timer); t.node.remove(); });
+    TOASTS.length = 0;
+    var stack = doc.getElementById("rwToasts");
+    if (stack) stack.textContent = "";
+  }
+
   /* ---------- menus ---------- */
   var MENU = { el: null, opener: null, sub: null };
   function menuIsOpen() { return !!(MENU.el && !MENU.el.hidden); }
@@ -595,6 +602,6 @@
       }
     });
   }
-  window.CabLux = { toast: toast, svg: svg, showShortcuts: showShortcuts, pinVisible: pinVisible, closeMenu: closeMenu };
+  window.CabLux = { toast: toast, clearToasts: clearToasts, svg: svg, showShortcuts: showShortcuts, pinVisible: pinVisible, closeMenu: closeMenu };
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", boot); else boot();
 })();

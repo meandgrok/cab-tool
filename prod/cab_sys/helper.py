@@ -1186,6 +1186,9 @@ def apply_ops(cab: dict[str, Any], ops: list[dict[str, Any]], now: int) -> tuple
         if h == "cu":
             body["cu"] = dict(body.get("cu") or {}, fields=rows)
     if "notes" in touched:
+        # Return the read-only old notes unchanged so the server keeps them and sees no deletion.
+        if cab.get("chips"):
+            notes = notes + [dict(n) for n in (cab.get("notes") or []) if isinstance(n, dict) and n.get("old")]
         body["notes"] = notes
         if cab.get("chips"):
             body["notes_sig"] = cab.get("notes_sig", "")

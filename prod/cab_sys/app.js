@@ -16,9 +16,14 @@
     if (capHead) { capHead.removeAttribute("data-deck-drag"); capHead.removeAttribute("data-deck-drag-root"); }
   }
 
-  function say(msg, bad) {
+  function say(msg, bad, inline) {
     statusEl.textContent = msg || "";
     statusEl.classList.toggle("bad", !!bad);
+    /* A refused save has its own persistent inline alert; show that message only there. */
+    if (inline) {
+      if (window.CabLux && window.CabLux.clearToasts) window.CabLux.clearToasts();
+      return;
+    }
     /* CAB_LUX 20261227: messages ride the standardized top-center Rosewood toast. */
     if (msg && window.CabLux) window.CabLux.toast(msg, bad ? "warn" : "success");
   }
@@ -140,6 +145,7 @@
   }
   function helperHasTyped() {
     if (ignoreHelper) return false;
+    if (helper && helper.hasUnsaved && helper.hasUnsaved()) return true;
     var root = document.getElementById("helper");
     if (!root || root.hidden) return false;
     var boxes = root.querySelectorAll("textarea, .wh-slots input");
@@ -251,8 +257,15 @@
     }
     if (!force && !cabinetFormDirty()) return false;
     askDiscard(function () {
+      if (cab.saving) {
+        say("Still saving. Try again in a moment.", true);
+        return;
+      }
       if (!force) panel.resetForms();
       next();
+      /* Cancel and the toggles render immediately; a confirmed discard happens later
+         and must repaint too, or the discarded text stays on screen looking saved. */
+      render();
       reportDirty();
     });
     return true;
@@ -338,6 +351,10 @@
         cab.eventError = ""; cab.pendingEvent = null; cab.restoredRefusal = false;
         state.cid = j.c;
         state.selected = j.p;
+        panel.clearSubmissions();
+        if (helper && helper.clearDrafts) helper.clearDrafts();
+        heldSlot = null;
+        cab.focus = "";
         say("");
         if (j.kind === "rosedoc") panel.loadCab();
         render();
@@ -368,6 +385,7 @@
     pathEl.value = "";
     cab.data = null; cab.dirty = false; cab.draft = null; cab.rel = ""; cab.ui = null; cab.eras = [];
     state.cid = ""; state.selected = "";
+    if (helper && helper.clearDrafts) helper.clearDrafts();
     say("");
     render();
   }
