@@ -946,8 +946,9 @@ window.CabPanel = function (host) {
 
   function dialog(aside) {
     var dlg = ui().dlg;
-    if (!dlg) return;
-    var shade = el("div", "dv-modal");
+    if (!dlg) return null;
+    var shade = el("div", "dv-modal dv-inline");
+    shade.setAttribute("role", "group");
     var card = el("form", "dv-modal-card");
     card.setAttribute("autocomplete", "off");
     var editing, commit;
@@ -994,11 +995,25 @@ window.CabPanel = function (host) {
     card.addEventListener("keydown", function (e) {
       if (e.key === "Escape") { e.preventDefault(); closeForms(); render(); }
     });
-    shade.addEventListener("mousedown", function (e) {
-      if (e.target === shade) { closeForms(); render(); }
-    });
     shade.appendChild(card);
-    aside.appendChild(shade);
+    shade.setAttribute("aria-label", card.querySelector(".dv-modal-title").textContent);
+    return shade;
+  }
+  /* POSHPASS 20261228: meta and stamp forms open inline, right under the toggle that opened them. */
+  function placeInlineDialog(root) {
+    var form = dialog(null);
+    if (!form) return;
+    var dlg = ui().dlg;
+    var anchor = null;
+    if (dlg.kind === "stamp") anchor = root.querySelector(".dv-clock");
+    else if (dlg.house === "cu") anchor = root.querySelector(".dv-loom .dv-stitch");
+    else anchor = root.querySelector(".dv-meta-add");
+    if (anchor && anchor.closest && anchor.closest(".dv-shuttle, .dv-tps-row, .dv-actions")) anchor = anchor.closest(".dv-shuttle, .dv-tps-row, .dv-actions");
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(form, anchor.nextSibling);
+    else {
+      var body = root.querySelector(".cab-drawer-body") || root;
+      body.insertBefore(form, body.firstChild);
+    }
   }
 
   /* ---- notes: the inline slip form + pinned slips ---- */
@@ -1025,10 +1040,12 @@ window.CabPanel = function (host) {
 
   function noteToggle(box, house) {
     var open = ui().note === house;
-    box.appendChild(dvBtn(DV[house].slip, "dv-toggle" + (open ? " is-open" : ""), function () {
+    var slipTog = dvBtn(DV[house].slip, "dv-toggle cab-form-tog" + (open ? " is-open" : ""), function () {
       if (open) { cab.draft.note = blankNote(); ui().note = ""; render(); return; }
       openNote(house, null);
-    }));
+    });
+    slipTog.setAttribute("aria-expanded", open ? "true" : "false");
+    box.appendChild(slipTog);
   }
 
   function noteForm(box, house) {
@@ -1162,8 +1179,20 @@ window.CabPanel = function (host) {
     var tie = el("button", "cab-add dv-tie", "thread");
     tie.type = "submit";
     shuttle.appendChild(tie);
-    shuttle.appendChild(dvBtn(DV.cu.meta, "dv-stitch", function () { openMeta("cu", -1); }, "add a meta field"));
-    shuttle.appendChild(dvBtn(DV.cu.slip, "dv-stitch", function () { openNote("cu", null); }, "pin a slip"));
+    var cuMetaOpen = !!(ui().dlg && ui().dlg.kind === "meta" && ui().dlg.house === "cu" && cab.draft.field.edit < 0);
+    var cuMeta = dvBtn("Add Meta Data", "dv-stitch cab-form-tog" + (cuMetaOpen ? " is-open" : ""), function () {
+      if (cuMetaOpen) { closeForms(); render(); return; }
+      openMeta("cu", -1);
+    }, "add a meta field");
+    cuMeta.setAttribute("aria-expanded", cuMetaOpen ? "true" : "false");
+    shuttle.appendChild(cuMeta);
+    var cuSlipOpen = ui().note === "cu";
+    var cuSlip = dvBtn("Archivist slip", "dv-stitch cab-form-tog" + (cuSlipOpen ? " is-open" : ""), function () {
+      if (cuSlipOpen) { cab.draft.note = blankNote(); ui().note = ""; render(); return; }
+      openNote("cu", null);
+    }, "pin a slip");
+    cuSlip.setAttribute("aria-expanded", cuSlipOpen ? "true" : "false");
+    shuttle.appendChild(cuSlip);
     form.appendChild(shuttle);
     aside.appendChild(form);
   }
@@ -1240,14 +1269,28 @@ window.CabPanel = function (host) {
     mast.appendChild(el("span", "dv-count", n + (n === 1 ? " date" : " dates")));
     sheet.appendChild(mast);
     var row = el("div", "dv-tps-row");
-    row.appendChild(dvBtn("stamp", "cab-add dv-clock", function () { openStamp(-1); }, "stamp a when"));
-    row.appendChild(dvBtn(DV.tps.slip, "dv-stitch", function () { openNote("tps", null); }, "pin a slip"));
+    var stampOpen = !!(ui().dlg && ui().dlg.kind === "stamp" && cab.draft.stamp.edit < 0);
+    var stampTog = dvBtn("Stamp a when", "cab-add dv-clock cab-form-tog" + (stampOpen ? " is-open" : ""), function () {
+      if (stampOpen) { closeForms(); render(); return; }
+      openStamp(-1);
+    }, "stamp a when");
+    stampTog.setAttribute("aria-expanded", stampOpen ? "true" : "false");
+    row.appendChild(stampTog);
+    var tpsSlipOpen = ui().note === "tps";
+    var tpsSlip = dvBtn("Archivist slip", "dv-stitch cab-form-tog" + (tpsSlipOpen ? " is-open" : ""), function () {
+      if (tpsSlipOpen) { cab.draft.note = blankNote(); ui().note = ""; render(); return; }
+      openNote("tps", null);
+    }, "pin a slip");
+    tpsSlip.setAttribute("aria-expanded", tpsSlipOpen ? "true" : "false");
+    row.appendChild(tpsSlip);
     sheet.appendChild(row);
     var eraOpen = !!ui().era;
-    sheet.appendChild(dvBtn("pin event", "dv-era-toggle" + (eraOpen ? " is-open" : ""), function () {
+    var eraTog = dvBtn("pin event", "dv-era-toggle cab-form-tog" + (eraOpen ? " is-open" : ""), function () {
       if (eraOpen) { ui().era = null; render(); return; }
       openEra(null);
-    }, "pin an event on this page"));
+    }, "pin an event on this page");
+    eraTog.setAttribute("aria-expanded", eraOpen ? "true" : "false");
+    sheet.appendChild(eraTog);
     eraForm(sheet);
     aside.appendChild(sheet);
   }
@@ -1404,7 +1447,13 @@ window.CabPanel = function (host) {
     noteToggle(comp, house);
     noteForm(comp, house);
     var acts = el("div", "dv-actions");
-    acts.appendChild(dvBtn(DV[house].meta, "cab-add dv-meta-add", function () { openMeta(house, -1); }, "add a meta field"));
+    var metaOpen = !!(ui().dlg && ui().dlg.kind === "meta" && ui().dlg.house === house && cab.draft.field.edit < 0);
+    var metaTog = dvBtn(DV[house].meta, "cab-add dv-meta-add cab-form-tog" + (metaOpen ? " is-open" : ""), function () {
+      if (metaOpen) { closeForms(); render(); return; }
+      openMeta(house, -1);
+    }, "add a meta field");
+    metaTog.setAttribute("aria-expanded", metaOpen ? "true" : "false");
+    acts.appendChild(metaTog);
     comp.appendChild(acts);
     aside.appendChild(comp);
   }
@@ -1461,7 +1510,7 @@ window.CabPanel = function (host) {
       stack.appendChild(drawer);
     });
     aside.appendChild(stack);
-    if (house) dialog(aside);
+    if (house) placeInlineDialog(aside);
     var want = cab.tabFocus || cab.drawerFocus;
     cab.tabFocus = "";
     cab.drawerFocus = "";

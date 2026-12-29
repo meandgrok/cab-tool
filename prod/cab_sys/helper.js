@@ -596,7 +596,11 @@ window.CabHelper = function (host) {
     if (root.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.type === "text") return;
     root.textContent = "";
     var bar = el("div", "wh-bar");
-    var tog = el("button", "wh-tog ghost", (hs.open ? "▾ " : "▸ ") + "word helper");
+    var tog = el("button", "wh-tog ghost");
+    var chev = el("span", "wh-chev", hs.open ? "▾" : "▸"); chev.setAttribute("aria-hidden", "true");
+    var ic = el("span", "wh-ic"); ic.setAttribute("aria-hidden", "true");
+    ic.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/><path d="m6 6 2 2M16 16l2 2M18 6l-2 2M8 16l-2 2"/><circle cx="12" cy="12" r="3"/></svg>';
+    tog.appendChild(chev); tog.appendChild(ic); tog.appendChild(el("span", "wh-name", "Word helper"));
     tog.type = "button";
     tog.setAttribute("aria-expanded", hs.open ? "true" : "false");
     tog.addEventListener("click", function () {

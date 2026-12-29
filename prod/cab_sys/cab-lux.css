@@ -448,3 +448,72 @@ body.lux .rw-btn-quiet {
   border: 1px solid var(--dex-role-btn-edge, var(--cb-btn-rule)); border-radius: var(--dex-role-radius-ctrl, 9px);
   background: transparent; color: var(--cab-menu-ink); box-shadow: none; cursor: pointer;
 }
+
+/* ---------- POSHPASS 20261228 ---------- */
+
+/* POSHPASS 20261228 (2): one quiet posh style for every toggle that opens a form */
+body.lux button.cab-form-tog {
+  appearance: none; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px;
+  min-width: 0; min-height: 26px; margin: 0; padding: 3px 11px 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--cab-bronze-ink) 34%, transparent); border-radius: 999px;
+  background: color-mix(in srgb, var(--cab-bronze-ink) 7%, transparent);
+  color: var(--cab-bronze-ink); box-shadow: none; cursor: pointer; text-decoration: none;
+  font: 600 11.5px/1.2 var(--cb-font); letter-spacing: .02em; text-transform: none; white-space: nowrap;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+body.lux button.cab-form-tog::before {
+  content: "+"; display: inline-block; width: 10px; text-align: center;
+  font: 600 13px/1 var(--cb-font); opacity: .85;
+}
+body.lux button.cab-form-tog:hover, body.lux button.cab-form-tog:focus-visible {
+  background: color-mix(in srgb, var(--cab-bronze-ink) 14%, transparent);
+  border-color: color-mix(in srgb, var(--cab-bronze-ink) 58%, transparent); outline: none;
+}
+body.lux button.cab-form-tog[aria-expanded="true"], body.lux button.cab-form-tog.is-open {
+  background: var(--dex-role-select, rgba(223, 180, 96, 0.16));
+  border-color: color-mix(in srgb, var(--cab-bronze-ink) 70%, transparent);
+}
+body.lux button.cab-form-tog[aria-expanded="true"]::before { content: "\2212"; }
+body.lux .dv-actions { justify-content: flex-end; align-items: center; }
+body.lux .dv-composer { gap: 8px; }
+body.lux .dv-tps-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+body.lux .dv-shuttle { flex-wrap: wrap; gap: 6px; }
+
+/* POSHPASS 20261228 (4): meta and stamp forms open inline, not as a popover */
+body.lux .dv-modal.dv-inline {
+  position: static; inset: auto; z-index: auto; display: block; padding: 0; margin: 8px 0 4px;
+  background: transparent; width: 100%; box-sizing: border-box;
+}
+body.lux .dv-modal.dv-inline .dv-modal-card {
+  width: 100%; max-width: none; box-sizing: border-box; gap: 8px; padding: 12px 12px 10px;
+  background: var(--dex-role-panel, var(--cab-menu)); color: var(--cab-menu-ink);
+  border: 1px solid var(--dex-role-edge-soft, var(--cab-rim)); border-radius: 10px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cab-bronze-ink) 10%, transparent);
+}
+body.lux .dv-modal.dv-inline .dv-modal-title { font-size: 13px; letter-spacing: .01em; }
+body.lux .dv-loom .dv-modal.dv-inline, body.lux .dv-tps-row + .dv-modal.dv-inline { margin-top: 8px; }
+
+/* POSHPASS 20261228 (2): word helper as a designed footer well */
+body.lux .wh {
+  margin: 8px 8px 8px; border: 1px solid var(--dex-role-edge-soft, var(--cb-cap-rule)); border-radius: 12px;
+  background: var(--dex-role-panel, var(--cb-paper-deep));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cab-bronze-ink) 12%, transparent);
+  overflow: auto;
+}
+body.lux .wh .wh-bar { display: flex; align-items: center; gap: 8px; padding: 5px 6px; min-height: 34px; box-sizing: border-box; }
+body.lux .wh .wh-tog {
+  display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px 4px 8px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--cb-ink); cursor: pointer;
+  font: 600 12px/1.2 var(--cb-font); letter-spacing: .01em; text-transform: none;
+}
+body.lux .wh .wh-tog:hover, body.lux .wh .wh-tog:focus-visible { background: var(--dex-role-hover, var(--dex-role-select, rgba(127,127,127,.12))); outline: none; }
+body.lux .wh .wh-tog[aria-expanded="true"] { background: var(--dex-role-select, rgba(223, 180, 96, 0.13)); }
+body.lux .wh .wh-ic {
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px;
+  color: var(--cab-bronze-ink); background: color-mix(in srgb, var(--cab-bronze-ink) 12%, transparent);
+}
+body.lux .wh .wh-ic svg { width: 13px; height: 13px; display: block; }
+body.lux .wh .wh-chev { font-size: 10px; color: var(--cb-mute); width: 9px; }
+body.lux .wh .wh-name { white-space: nowrap; }
+body.lux .wh .wh-stat { margin-left: auto; padding-right: 6px; font-size: 11px; }
+body.lux .wh .wh-box { padding: 2px 10px 10px; }
