@@ -16,6 +16,12 @@ CAB shows the cabinet for one file: the IO, CU, AB, DX and TPS houses with their
 fields, stamps, words and threads, and notes. It follows whatever file is active
 on the desk, and **Pin** stops it from following.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/sidecab-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/sidecab-light.png">
+  <img alt="sideCAB showing cabinet details for Sunday by the sea, including the season, harbor location, weather, and picnic." src="docs/screenshots/sidecab-light.png" width="100%">
+</picture>
+
 CAB keeps no storage of its own. Every cabinet read and write goes through
 [THE FILE CABINET](https://github.com/meandgrok/file-cabinet-tool) (`cc.tfc`,
 port 43179), so CAB works alongside it. Notes land as master chips in the
