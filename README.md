@@ -1,4 +1,8 @@
-![CAB](header.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner/sidecab-banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/banner/sidecab-banner-light.png">
+  <img alt="sideCAB: Notes and clues that stay beside the file you have open." src="docs/banner/sidecab-banner-light.png" width="100%">
+</picture>
 
 # CAB · cc.cab
 
