@@ -24,7 +24,10 @@
   }
   function api(path, opts) {
     return fetch(path, opts || {}).then(function (r) {
-      return r.json().catch(function () { return { ok: false, error: "bad reply" }; });
+      return r.json().then(function (j) {
+        if (!r.ok && j && j.ok) return { ok: false, error: j.error || "the save was refused" };
+        return j;
+      }).catch(function () { return { ok: false, error: "bad reply" }; });
     });
   }
   function el(tag, cls, text) {
@@ -34,7 +37,11 @@
     return n;
   }
 
-  var panel = window.CabPanel({ state: state, cab: cab, el: el, say: say, api: api, render: render, where: function () { return where; } });
+  var panel = window.CabPanel({
+    state: state, cab: cab, el: el, say: say, api: api, render: render, where: function () { return where; },
+    formDirty: function () { return cabinetFormDirty(); },
+    formGuard: function (next, force) { return formGuard(next, force); }
+  });
   /* WORDHELPER 20261112: the strip lives outside #app so a cabinet repaint never wipes what you're typing. */
   var helper = window.CabHelper ? window.CabHelper({
     cab: cab, el: el, api: api, render: render,
@@ -45,6 +52,7 @@
   function render() {
     draw();
     if (helper) helper.paint();
+    reportDirty();
     releaseHeldDeskSoon(); /* SIDECAB_UNSAVED 20261228: a save, confirm or cancel may have settled the edit */
   }
 
@@ -131,6 +139,7 @@
     return txt(a) === txt(b);
   }
   function helperHasTyped() {
+    if (ignoreHelper) return false;
     var root = document.getElementById("helper");
     if (!root || root.hidden) return false;
     var boxes = root.querySelectorAll("textarea, .wh-slots input");
@@ -181,9 +190,87 @@
     return helperHasTyped();
   }
   function unixToMinute(ts) { var n = Number(ts); return isNaN(n) ? 0 : Math.floor(n / 60); }
+  function cabinetFormDirty() {
+    try {
+      var u = cab.ui;
+      if (cab.pendingEvent) return true;
+      /* helperHasTyped is separate: typing in the helper must not block opening a cabinet field. */
+      ignoreHelper = true;
+      try { return openFormHasChanges(); } finally { ignoreHelper = false; }
+    } catch (e) { return true; }
+  }
+  var ignoreHelper = false;
+
   function hasUnsavedEdits() {
-    if (cab.dirty) return true;
+    if (cab.dirty || cab.saving || cab.pendingEvent) return true;
     try { return openFormHasChanges(); } catch (e) { return true; } /* unsure: keep her text */
+  }
+
+  var unsavedDialog = null;
+  function askDiscard(next) {
+    if (unsavedDialog) return;
+    var back = document.activeElement;
+    var d = el("dialog", "rw-dialog cab-unsaved");
+    d.id = "cabUnsaved";
+    d.setAttribute("aria-labelledby", "cabUnsavedTitle");
+    var h = el("h3", "rw-dialog-title", "Leave unsaved changes?");
+    h.id = "cabUnsavedTitle";
+    d.appendChild(h);
+    d.appendChild(el("p", "", "What you typed in this cabinet hasn't been saved. Keep editing to save or copy it, or discard it."));
+    var row = el("div", "rw-dialog-row");
+    var keep = el("button", "rw-btn-primary", "Keep editing");
+    var drop = el("button", "rw-btn-quiet", "Discard changes");
+    keep.type = drop.type = "button";
+    function finish(discard) {
+      if (!unsavedDialog) return;
+      unsavedDialog = null;
+      if (d.open) d.close();
+      d.remove();
+      if (discard) next();
+      else if (back && back.isConnected && back.focus) back.focus();
+      reportDirty();
+    }
+    keep.addEventListener("click", function () { finish(false); });
+    drop.addEventListener("click", function () { finish(true); });
+    d.addEventListener("cancel", function (e) { e.preventDefault(); finish(false); });
+    d.addEventListener("keydown", function (e) { e.stopPropagation(); });
+    row.appendChild(drop);
+    row.appendChild(keep);
+    d.appendChild(row);
+    document.body.appendChild(d);
+    unsavedDialog = d;
+    d.showModal();
+    keep.focus();
+  }
+
+  function formGuard(next, force) {
+    if (cab.saving) {
+      say("Still saving. Try again in a moment.", true);
+      /* A normal click while a fast save is running is ignored; the current text stays. */
+      return true;
+    }
+    if (!force && !cabinetFormDirty()) return false;
+    askDiscard(function () {
+      if (!force) panel.resetForms();
+      next();
+      reportDirty();
+    });
+    return true;
+  }
+
+  var lastDirty = "";
+  function reportDirty(force) {
+    var dirty = hasUnsavedEdits();
+    document.documentElement.dataset.dirty = dirty ? "true" : "false";
+    window.__rosewoodDirty = dirty;
+    var stateNow = { dirty: dirty, title: document.title || "sideCAB", item: "" };
+    var key = JSON.stringify(stateNow);
+    if (window.parent === window || (!force && key === lastDirty)) return;
+    lastDirty = key;
+    try {
+      if (window.__DESK_EMBED) window.__DESK_EMBED.post("dirty", stateNow);
+      else window.parent.postMessage({ desk: "cc.cab", t: "dirty", dirty: dirty, title: stateNow.title, item: "" }, "*");
+    } catch (e) {}
   }
 
   /* A desk selection held back by unsaved edits. Once she confirms or cancels the edit (and nothing else is
@@ -206,34 +293,70 @@
     document.addEventListener(t, releaseHeldDeskSoon, true);
   });
 
-  function openPath(raw, fromDesk) {
+  var openSequence = 0;
+  function openPath(raw, fromDesk, approved) {
     raw = String(raw || "").trim();
     if (!raw) return;
     if (fromDesk && pinned) return;
     if (fromDesk && where && hasUnsavedEdits()) { holdDesk(raw); return; } /* SIDECAB_UNSAVED 20261228 */
     if (where && where.path === raw) { if (fromDesk) heldDesk = null; return; }
+    if (cab.saving) {
+      say("Still saving your changes. Try opening the other file in a moment.", true);
+      return;
+    }
+    if (!fromDesk && where && hasUnsavedEdits() && !approved) {
+      if (cab.dirty && !cab.stale && !cab.saveError && !cabinetFormDirty() && !helperHasTyped()) {
+        panel.saveCab().then(function (ok) {
+          if (ok && !hasUnsavedEdits()) openPath(raw, false, true);
+          else if (hasUnsavedEdits()) askDiscard(function () { openPath(raw, false, true); });
+        });
+      } else {
+        askDiscard(function () { openPath(raw, false, true); });
+      }
+      return;
+    }
     heldDesk = null; /* this selection (or a path she opened herself) supersedes a held one */
-    var go = function () {
-      api("/api/where?path=" + encodeURIComponent(raw)).then(function (j) {
-        if (!j.ok) {
-          // A path the desk pushed (a rom's own file, e.g. a MED paper in its own store) that is not under any
-          // connector is not something she asked CAB to open: stay on the neutral prompt, no red. A path she types,
-          // drops or opens by link still gets the red error.
-          if (fromDesk) { say(""); return; }
-          say(j.error || "could not find that file", true);
-          return;
-        }
+    var seq = ++openSequence;
+    var startWhere = where;
+    api("/api/where?path=" + encodeURIComponent(raw)).then(function (j) {
+      if (seq !== openSequence) return;
+      if (!j.ok) {
+        // A path the desk pushed (a rom's own file, e.g. a MED paper in its own store) that is not under an
+        // connector is not something she asked CAB to open: stay on the neutral prompt, no red. A path she types,
+        // drops or opens by link still gets the red error.
+        if (fromDesk) { say(""); return; }
+        say(j.error || "could not find that file", true);
+        return;
+      }
+      /* She may have typed while the next file was being looked up. */
+      var apply = function () {
+        if (seq !== openSequence) return;
         where = j;
         pathEl.value = j.path;
         cab.data = null; cab.dirty = false; cab.draft = null; cab.rel = ""; cab.ui = null; cab.eras = [];
+        cab.base = null; cab.saveError = ""; cab.stale = false; cab.staleMsg = ""; cab.clashes = [];
+        cab.eventError = ""; cab.pendingEvent = null; cab.restoredRefusal = false;
         state.cid = j.c;
         state.selected = j.p;
         say("");
         if (j.kind === "rosedoc") panel.loadCab();
         render();
-      });
-    };
-    if (cab.dirty) panel.saveCab().then(go); else go();
+      };
+      /* Even an approved discard only covers the text that existed when it was approved. */
+      if (where === startWhere && where && hasUnsavedEdits()) {
+        if (fromDesk) { if (!pinned) holdDesk(raw); return; }
+        if (!approved || snapshotChanged()) { askDiscard(apply); return; }
+      }
+      apply();
+    }).catch(function () { if (seq === openSequence) say("the cabinet did not answer", true); });
+    var before = editSnapshot();
+    function snapshotChanged() { return before !== editSnapshot(); }
+  }
+  function editSnapshot() {
+    try {
+      return JSON.stringify([cab.data && cab.dirty ? cab.data : null, cab.draft, cab.ui, cab.pendingEvent || null,
+        [].map.call(document.querySelectorAll("#helper textarea, #helper .wh-slots input"), function (x) { return x.value; })]);
+    } catch (e) { return String(Date.now()); }
   }
 
   /* SIDECAB_SELECT 20261228: {desk: "cc.srf", t: "active", path: ""} means the front ROM cleared its selection.
@@ -308,7 +431,30 @@
     openPath(d.path, true);
   });
   window.addEventListener("beforeunload", function (e) {
-    if (cab.dirty) { e.preventDefault(); e.returnValue = ""; }
+    if (hasUnsavedEdits()) { e.preventDefault(); e.returnValue = ""; return ""; }
+  });
+  window.addEventListener("message", function (e) {
+    if (window.parent === window || e.source !== window.parent) return;
+    var d = e.data || {};
+    if (d.desk !== "cc.srf" || d.t !== "query-dirty") return;
+    var de = window.__DESK_EMBED;
+    if (de && de.desk && e.origin !== de.desk) return;
+    reportDirty(true);
+    var reply = { query_id: d.query_id, dirty: hasUnsavedEdits(), title: document.title || "sideCAB", item: "" };
+    try {
+      if (de) de.post("dirty-state", reply);
+      else window.parent.postMessage(Object.assign({ desk: "cc.srf", t: "dirty-state" }, reply), e.origin || "*");
+    } catch (err) {}
+  });
+  ["input", "change", "click", "keyup", "submit", "focusout"].forEach(function (t) {
+    document.addEventListener(t, function () { setTimeout(function () { reportDirty(); }, 0); }, true);
+  });
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "s" || e.key === "S")) {
+      e.preventDefault();
+      if (!unsavedDialog && panel.saveShortcut) panel.saveShortcut();
+      setTimeout(function () { reportDirty(); }, 0);
+    }
   });
 
   var first = new URLSearchParams(location.search).get("path");

@@ -35,6 +35,10 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/quit"):
             self._j({"ok": True}); threading.Thread(target=srv.shutdown).start(); return
+        if self.path.startswith("/api/connectors"):
+            from pathlib import Path
+            base = str(Path(__file__).resolve().parent)
+            return self._j({"ok": True, "connectors": [{"id": i, "path": base} for i in ("scratch", "s")]})
         if self.path.startswith("/api/health"):
             return self._j({"ok": True, "sku": "cc.tfc", "service": "file-cabinet"})
         return self._j({"ok": True, "fake": True, "path": self.path,
@@ -70,6 +74,10 @@ def call(port: int, path: str, method: str = "GET", body: dict | None = None) ->
 class CabWakesTfc(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="cab_wake_scratch_"))
+        self.card = self.tmp / "x.rosedoc"
+        self.card.mkdir()
+        (self.card / "rosedoc.yaml").write_text("rosedoc: 1\ntitle: Scratch\n", encoding="utf-8")
+        (self.card / "file.md").write_text("# Scratch\n", encoding="utf-8")
         (self.tmp / "server.py").write_text(FAKE_TFC, encoding="utf-8")
         self.tfc_port = free_port()
         self.saved = (cab.TFC_URL, cab.TFC_DIR, cab.TFC_AUTOSTART, dict(cab._WOKE))
@@ -106,19 +114,23 @@ class CabWakesTfc(unittest.TestCase):
         self.assertFalse(cab._tfc_up())
         code, doc = call(self.cab_port, "/api/tfc/cabinets?c=scratch&p=x.rosedoc")
         self.assertEqual(code, 200, doc)
-        self.assertTrue(doc.get("fake"))
-        self.assertEqual(doc.get("host"), "127.0.0.1")   # woken tfc stays local
-        self.assertEqual(doc.get("lan"), "")             # never with a LAN file
+        self.assertEqual(doc.get("title"), "Scratch")
         self.assertEqual(cab._WOKE["spawns"], 1)
+        with urllib.request.urlopen(cab.TFC_URL + "/api/check", timeout=5) as r:
+            fake = json.loads(r.read())
+        self.assertEqual(fake.get("host"), "127.0.0.1")   # woken tfc stays local
+        self.assertEqual(fake.get("lan"), "")             # never with a LAN file
 
     def test_cabinet_write_is_retried_after_wake(self) -> None:
-        code, doc = call(self.cab_port, "/api/tfc/cabinets?c=scratch&p=x.rosedoc", "PUT", {"io": {"fields": []}})
+        code, doc = call(self.cab_port, "/api/tfc/cabinets?c=scratch&p=x.rosedoc", "PUT",
+                         {"io": {"fields": [{"type": "input", "label": "Status", "value": "saved here"}]}})
         self.assertEqual(code, 200, doc)
-        self.assertEqual(doc.get("got"), {"io": {"fields": []}})
+        self.assertIn("saved here", (self.card / "meta.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(cab._WOKE["spawns"], 1)
 
     def test_parallel_requests_spawn_once(self) -> None:
         out: list[int] = []
-        ts = [threading.Thread(target=lambda: out.append(call(self.cab_port, "/api/tfc/cabinets?c=s&p=x")[0]))
+        ts = [threading.Thread(target=lambda: out.append(call(self.cab_port, "/api/tfc/cabinets?c=s&p=x.rosedoc")[0]))
               for _ in range(5)]
         for t in ts:
             t.start()

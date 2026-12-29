@@ -517,3 +517,32 @@ body.lux .wh .wh-chev { font-size: 10px; color: var(--cb-mute); width: 9px; }
 body.lux .wh .wh-name { white-space: nowrap; }
 body.lux .wh .wh-stat { margin-left: auto; padding-right: 6px; font-size: 11px; }
 body.lux .wh .wh-box { padding: 2px 10px 10px; }
+
+/* Safe saving: a refused save stays visible until she retries or discards it. */
+.cab-stale.cab-save-error {
+  flex: 0 0 auto;
+  margin: 12px 12px 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--dex-role-menu-edge, var(--cb-cap-rule));
+  border-radius: var(--dex-role-radius-ctrl, 9px);
+  background: var(--dex-role-menu, var(--dex-role-panel));
+  color: var(--dex-role-menu-ink, var(--cb-ink));
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.cab-save-error strong { display: block; margin-bottom: 4px; font-weight: 600; }
+.cab-save-error p { margin: 0 0 8px; color: inherit; }
+.cab-save-error button {
+  min-height: 30px;
+  margin: 2px 6px 0 0;
+  padding: 4px 10px;
+  border: 1px solid var(--dex-role-btn-edge, var(--cb-cap-rule));
+  border-radius: var(--dex-role-radius-ctrl, 9px);
+  background: var(--dex-role-btn, transparent);
+  color: var(--dex-role-btn-ink, var(--cb-ink));
+  font: inherit;
+  cursor: pointer;
+}
+dialog.cab-unsaved { width: min(360px, calc(100vw - 32px)); box-sizing: border-box; }
+dialog.cab-unsaved p { margin: 0; line-height: 1.45; color: inherit; }

@@ -137,6 +137,14 @@ class Base(unittest.TestCase):
         cc.MONTH_CAP_USD = 90.0
         self.saved_notes = helper.CLAUDE_NOTES
         helper.CLAUDE_NOTES = self.tmp / "claude-instructions.md"
+        # Connected cards keep their note masters where fileCAB keeps them (its own store/ when
+        # there is no shared folder). Point that at this test's temp folder so filing a note
+        # never writes into a real fileCAB checkout beside this repo.
+        self.saved_tfc_dir = cab.TFC_DIR
+        fake_tfc = self.tmp / "filecab" / "prod" / "tfc_sys"
+        fake_tfc.mkdir(parents=True)
+        (fake_tfc / "server.py").write_text("# scratch fileCAB marker\n", encoding="utf-8")
+        cab.TFC_DIR = fake_tfc
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), cab.Handler)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -147,6 +155,7 @@ class Base(unittest.TestCase):
         (cab.CONNECTORS, helper.GLOSSARY, helper.TRAIN_LOG, cc.KEY_FILE, cc.API_URL, cc.USAGE_LOG, cc.MONTH_CAP_USD, env) = self.saved
         (gx.KEY_FILE, gx.API_URL, gx.USAGE_LOG, gx.MONTH_CAP_USD, xenv) = self.saved_xai
         helper.CLAUDE_NOTES = self.saved_notes
+        cab.TFC_DIR = self.saved_tfc_dir
         if env is not None:
             os.environ["ANTHROPIC_API_KEY"] = env
         if xenv is not None:
@@ -466,9 +475,13 @@ class Filing(Base):
         self.assertFalse(cu.startswith(b"\xef\xbb\xbf"))
         self.assertNotIn(b"word: Titan Sam", cu)                              # unticked word not filed
         self.assertNotIn(b"leaf: Titan Sam", cu)
-        self.assertIn("who says the coast names?", (self.doc / "cabinet.notes").read_text(encoding="utf-8"))
+        chips = list((self.doc / "notes").glob("*.chip"))
+        self.assertEqual(len(chips), 1)
+        self.assertIn("who says the coast names?", chips[0].read_text(encoding="utf-8"))
+        masters = list((self.tmp / "filecab" / "store" / "blotters").glob("**/*.chip"))
+        self.assertEqual(len(masters), 1)                                     # master note stays in the temp store
         self.assertEqual((self.doc / "meta.yaml").read_bytes(), self.before[self.doc / "meta.yaml"])  # no field touched
-        self.assertNotIn("io", FakeTfc.puts[-1])                              # only the touched sections go to tfc
+        self.assertEqual(FakeTfc.puts, [])                                    # fileCAB's older writer is never used
         self.assertEqual(list(self.doc.rglob("*.bak*")), [])
         baks = list((self.tmp / "bak").glob("lords_pre_askclaude-file_*.zip"))
         self.assertEqual(len(baks), 1)

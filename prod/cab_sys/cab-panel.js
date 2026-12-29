@@ -12,6 +12,15 @@
 window.CabPanel = function (host) {
   "use strict";
   var state = host.state, cab = host.cab, el = host.el, say = host.say, api = host.api;
+  var guardPass = false;
+  function guarded(fn) {
+    guardPass = true;
+    try { return fn(); } finally { guardPass = false; }
+  }
+  function leaveForm(fn) {
+    if (!guardPass && host.formGuard && host.formGuard(function () { guarded(fn); })) return;
+    fn();
+  }
   function render() { host.render(); }
   /* ---- REUSED from cc.tfc app.js ---- */
   var CAB_HINT = {
@@ -26,12 +35,39 @@ window.CabPanel = function (host) {
   var HOUSE_ORDER = [["io", "IO", "Librarian"], ["cu", "CU", "Gamemaker"], ["ab", "AB", "Detective"], ["dx", "DX", "Developer"], ["tps", "TPS", "Stamps"]];
   var GRAINS = [["day", "Day"], ["clock", "Clock"], ["hour", "Hour"], ["month", "Month"], ["year", "Year"]];
 
+  var submitting = null;
+  var activeSubmission = null;
   function fileCab() {
+    var submission = submitting;
+    submitting = null;
+    activeSubmission = submission;
+    if (submission) submission.version = (cab.editVersion || 0) + 1;
     cab.dirty = true;
+    cab.editVersion = (cab.editVersion || 0) + 1;
     var focus = cab.focus;
     render();
     cab.focus = focus;
     return Promise.resolve(saveCab()).then(function (ok) { if (ok) loadSug(true); return ok; });
+  }
+
+  function rememberForm(kind) {
+    submitting = {
+      kind: kind,
+      rel: cab.rel, cid: state.cid, house: cab.house,
+      data: cloneCab(cab.data),
+      draft: copyItem(cab.draft),
+      ui: {
+        dlg: cab.ui && cab.ui.dlg ? copyItem(cab.ui.dlg) : null,
+        note: cab.ui ? cab.ui.note : "",
+        era: cab.ui && cab.ui.era ? copyItem(cab.ui.era) : null
+      },
+      dirty: !!cab.dirty,
+      version: (cab.editVersion || 0) + 1
+    };
+    /* Notes are found again by id; keep the original reference so the same note is edited on retry. */
+    if (cab.draft && cab.draft.note && cab.draft.note.edit && submitting.draft && submitting.draft.note)
+      submitting.draft.note.edit = cab.draft.note.edit;
+    return submitting;
   }
 
   function blankDrafts() {
@@ -537,7 +573,7 @@ window.CabPanel = function (host) {
       lab.appendChild(document.createTextNode(" yes"));
       return lab;
     }
-    if (d.type === "textbox") {
+    if (d.type === "textbox" || ((d.type || "input") === "input" && typeof d.value === "string" && d.value.indexOf("\n") >= 0)) {
       var area = areaInput(d.value, function (v) { d.value = v; });
       area.placeholder = "the value";
       return area;
@@ -552,6 +588,7 @@ window.CabPanel = function (host) {
   }
 
   function commitField(house) {
+    rememberForm("field");
     var d = cab.draft.field;
     var editing = d.edit >= 0;
     var label = String(d.label || "").trim();
@@ -563,7 +600,14 @@ window.CabPanel = function (host) {
       label: label,
       value: d.type === "bool" ? !!d.value : (d.value == null ? "" : d.value)
     };
-    if (editing && sec.fields[d.edit]) sec.fields[d.edit] = item;
+    if (editing && sec.fields[d.edit]) {
+      var previous = sec.fields[d.edit];
+      item = Object.assign({}, previous, item);
+      if (typeof previous.label === "string" && previous.label.trim() === label) item.label = previous.label;
+      if ((previous.type || "input") !== "bool" && d.type !== "bool" && String(previous.value == null ? "" : previous.value) === String(d.value == null ? "" : d.value))
+        item.value = previous.value;
+      sec.fields[d.edit] = item;
+    }
     else sec.fields.push(item);
     cab.draft.field = { edit: -1, type: "input", label: "", value: "" };
     ui().dlg = null;
@@ -572,12 +616,14 @@ window.CabPanel = function (host) {
   }
 
   function commitStamp() {
+    rememberForm("stamp");
     var d = cab.draft.stamp;
     var editing = d.edit >= 0;
     var title = String(d.title || "").trim();
     if (!title) { say("a stamp needs a title", true); return; }
     var at = Number(d.at) || 0;
-    if (at <= 0) { say("a stamp needs a when", true); return; }
+    var current = editing && cab.data.tps && cab.data.tps.stamps ? cab.data.tps.stamps[d.edit] : null;
+    if (!at && !(current && !Number(current.at))) { say("a stamp needs a when", true); return; }
     var sec = cab.data.tps || (cab.data.tps = { stamps: [] });
     if (!sec.stamps) sec.stamps = [];
     var prev = editing ? sec.stamps[d.edit] : null;
@@ -594,6 +640,7 @@ window.CabPanel = function (host) {
     fileCab();
   }
   function commitLoom() {
+    rememberForm("loom");
     var d = cab.draft.loom;
     var from = String(d.from || "").trim();
     var rel = String(d.rel || "").trim();
@@ -648,6 +695,7 @@ window.CabPanel = function (host) {
   }
 
   function commitNote(house) {
+    rememberForm("note");
     var d = cab.draft.note;
     var title = String(d.title || "").trim();
     if (!title && !String(d.body || "").trim()) { say("Blank slip — nothing kept.", true); return; }
@@ -695,7 +743,7 @@ window.CabPanel = function (host) {
     }
     cab.data.notes.splice(at, 1);
     say("dropped slip");
-    fileCab();
+    submitting = null; fileCab();
   }
   function noteById(id) {
     var notes = (cab.data && cab.data.notes) || [];
@@ -728,6 +776,9 @@ window.CabPanel = function (host) {
   function switchHouse(id, fromKeys) {
     if (id !== "" && !CAB_HINT[id]) return;
     if (id === cab.house) return;
+    if (!guardPass && host.formGuard && host.formGuard(function () {
+      guarded(function () { switchHouse(id, fromKeys); });
+    })) { if (fromKeys) cab.tabFocus = ""; return; }
     cab.house = id;
     blankDrafts();
     cab.ui = null;
@@ -898,6 +949,7 @@ window.CabPanel = function (host) {
   }
 
   function closeForms() {
+    if (!guardPass && host.formGuard && host.formGuard(function () { guarded(function () { closeForms(); }); })) return;
     ui().dlg = null;
     ui().note = "";
     ui().era = null;
@@ -909,6 +961,7 @@ window.CabPanel = function (host) {
 
   /* ---- meta: rows + the small dialog ---- */
   function openMeta(house, index) {
+    if (!guardPass && host.formGuard && host.formGuard(function () { guarded(function () { openMeta(house, index); }); })) return;
     var sec = cab.data[house] || { fields: [] };
     var field = index >= 0 ? (sec.fields || [])[index] : null;
     cab.draft.field = field
@@ -932,7 +985,7 @@ window.CabPanel = function (host) {
       row.appendChild(dvTools(function () { openMeta(house, index); }, function () {
         sec.fields.splice(index, 1);
         say("dropped field");
-        fileCab();
+        submitting = null; fileCab();
       }));
       var vcell = el("span", "dv-value");
       var vlink = (field.type || "input") === "input" ? linkNode(field.value) : null;
@@ -1018,6 +1071,7 @@ window.CabPanel = function (host) {
 
   /* ---- notes: the inline slip form + pinned slips ---- */
   function openNote(house, note) {
+    if (!guardPass && host.formGuard && host.formGuard(function () { guarded(function () { openNote(house, note); }); })) return;
     if (note) {
       cab.draft.note = {
         edit: note,
@@ -1041,7 +1095,7 @@ window.CabPanel = function (host) {
   function noteToggle(box, house) {
     var open = ui().note === house;
     var slipTog = dvBtn(DV[house].slip, "dv-toggle cab-form-tog" + (open ? " is-open" : ""), function () {
-      if (open) { cab.draft.note = blankNote(); ui().note = ""; render(); return; }
+      if (open) { leaveForm(function () { cab.draft.note = blankNote(); ui().note = ""; render(); }); return; }
       openNote(house, null);
     });
     slipTog.setAttribute("aria-expanded", open ? "true" : "false");
@@ -1083,10 +1137,10 @@ window.CabPanel = function (host) {
     var keep = el("button", "cab-add dv-keep", d.edit ? "save" : "keep");
     keep.type = "submit";
     tools.appendChild(keep);
-    tools.appendChild(dvBtn("cancel", "dv-pad-cancel", function () { cab.draft.note = blankNote(); ui().note = ""; render(); }));
+    tools.appendChild(dvBtn("cancel", "dv-pad-cancel", function () { leaveForm(function () { cab.draft.note = blankNote(); ui().note = ""; render(); }); }));
     form.appendChild(tools);
     form.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") { e.preventDefault(); cab.draft.note = blankNote(); ui().note = ""; render(); }
+      if (e.key === "Escape") { e.preventDefault(); leaveForm(function () { cab.draft.note = blankNote(); ui().note = ""; render(); }); }
       else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNote(house); }
     });
     box.appendChild(form);
@@ -1117,6 +1171,7 @@ window.CabPanel = function (host) {
         var on = null;
         if (cab.data.chips && note.id) {
           on = dvBtn("↳", "dv-edit", function () {
+            leaveForm(function () {
             cab.draft.note = blankNote();
             cab.draft.note.on = note.id;
             cab.draft.note.rel = "insight";
@@ -1124,6 +1179,7 @@ window.CabPanel = function (host) {
             ui().note = house;
             cab.focus = "note";
             render();
+            });
           }, "note on this");
         }
         var slipTools = dvTools(function () { openNote(house, note); }, function () { dropNote(note); }, on);
@@ -1188,7 +1244,7 @@ window.CabPanel = function (host) {
     shuttle.appendChild(cuMeta);
     var cuSlipOpen = ui().note === "cu";
     var cuSlip = dvBtn("Archivist slip", "dv-stitch cab-form-tog" + (cuSlipOpen ? " is-open" : ""), function () {
-      if (cuSlipOpen) { cab.draft.note = blankNote(); ui().note = ""; render(); return; }
+      if (cuSlipOpen) { leaveForm(function () { cab.draft.note = blankNote(); ui().note = ""; render(); }); return; }
       openNote("cu", null);
     }, "pin a slip");
     cuSlip.setAttribute("aria-expanded", cuSlipOpen ? "true" : "false");
@@ -1220,7 +1276,7 @@ window.CabPanel = function (host) {
         pin.appendChild(dvBtn("×", "dv-unpin", function () {
           sec.threads.splice(index, 1);
           say("unpinned thread");
-          fileCab();
+          submitting = null; fileCab();
         }, "unpin"));
         tb.appendChild(pin);
       });
@@ -1236,7 +1292,7 @@ window.CabPanel = function (host) {
         pin.appendChild(dvBtn("×", "dv-unpin", function () {
           sec.thoughts.splice(index, 1);
           say("unpinned tag");
-          fileCab();
+          submitting = null; fileCab();
         }, "unpin"));
         gb.appendChild(pin);
       });
@@ -1247,6 +1303,7 @@ window.CabPanel = function (host) {
 
   /* ---- TPS: the dashed sheet, red STAMP, filed stamps ---- */
   function openStamp(index) {
+    if (!guardPass && host.formGuard && host.formGuard(function () { guarded(function () { openStamp(index); }); })) return;
     var sec = cab.data.tps || { stamps: [] };
     var stamp = index >= 0 ? (sec.stamps || [])[index] : null;
     cab.draft.stamp = stamp
@@ -1278,7 +1335,7 @@ window.CabPanel = function (host) {
     row.appendChild(stampTog);
     var tpsSlipOpen = ui().note === "tps";
     var tpsSlip = dvBtn("Archivist slip", "dv-stitch cab-form-tog" + (tpsSlipOpen ? " is-open" : ""), function () {
-      if (tpsSlipOpen) { cab.draft.note = blankNote(); ui().note = ""; render(); return; }
+      if (tpsSlipOpen) { leaveForm(function () { cab.draft.note = blankNote(); ui().note = ""; render(); }); return; }
       openNote("tps", null);
     }, "pin a slip");
     tpsSlip.setAttribute("aria-expanded", tpsSlipOpen ? "true" : "false");
@@ -1286,7 +1343,7 @@ window.CabPanel = function (host) {
     sheet.appendChild(row);
     var eraOpen = !!ui().era;
     var eraTog = dvBtn("pin event", "dv-era-toggle cab-form-tog" + (eraOpen ? " is-open" : ""), function () {
-      if (eraOpen) { ui().era = null; render(); return; }
+      if (eraOpen) { leaveForm(function () { ui().era = null; render(); }); return; }
       openEra(null);
     }, "pin an event on this page");
     eraTog.setAttribute("aria-expanded", eraOpen ? "true" : "false");
@@ -1306,7 +1363,7 @@ window.CabPanel = function (host) {
       row.appendChild(dvTools(function () { openStamp(index); }, function () {
         sec.stamps.splice(index, 1);
         say("dropped stamp");
-        fileCab();
+        submitting = null; fileCab();
       }));
       row.appendChild(el("span", "dv-stamp-when", slipWhen(stamp.at)));
       row.appendChild(el("span", "dv-stamp-at", grainName(stamp.grain).toLowerCase() + " · " + (stamp.at || "")));
@@ -1329,34 +1386,62 @@ window.CabPanel = function (host) {
     api("/api/eras?path=" + encodeURIComponent(p)).then(function (j) {
       if (erasPath() !== p) return;
       cab.eras = j.ok ? (j.eras || []) : [];
-      if (j.ok && cab.data && j.meta_sig && !cab.dirty) { cab.data.meta_sig = j.meta_sig; if (cab.base) cab.base.meta_sig = j.meta_sig; }
+      if (j.ok && cab.data && j.meta_sig && cab.data.meta_sig !== j.meta_sig) {
+        if (!cab.dirty && !cab.saving && !(host.formDirty && host.formDirty())) {
+          loadCab();
+          return;
+        }
+        /* Keep the original signature so a save reports the conflict instead of overwriting. */
+      }
       if (cab.open) render(); /* CAB_DRAWERS: the TPS drawer badge counts events even while closed */
     }).catch(function () {});
   }
   function saveEras(list, msg) {
     var p = erasPath();
     if (!p) return;
+    if (cab.saving || cab.dirty) {
+      say("Not saved: the cabinet has other changes that aren't saved yet.", true);
+      return;
+    }
+    var submittedEra = ui().era;
+    cab.saving = true;
     say("filing…");
     api("/api/eras?path=" + encodeURIComponent(p), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ eras: list, meta_sig: cab.data ? cab.data.meta_sig || "" : "" })
     }).then(function (j) {
+      cab.saving = false;
       if (erasPath() !== p) return;
-      if (!j.ok) {
-        say(j.error || "could not file the event", true);
-        if (j.stale) { cab.stale = true; cab.staleMsg = j.error || "changed since you opened it"; render(); }
+      if (!j || !j.ok) {
+        j = j || {};
+        var message = j.error || "could not file the event";
+        say("Not saved: " + message, true);
+        cab.eventError = message;
+        cab.pendingEvent = { list: list, msg: msg };
+        if (submittedEra && !ui().era) ui().era = submittedEra;
+        render();
         return;
       }
+      cab.eventError = "";
+      cab.pendingEvent = null;
       cab.eras = j.eras || [];
       if (cab.data) cab.data.meta_sig = j.meta_sig;
       if (cab.base) cab.base.meta_sig = j.meta_sig;
-      ui().era = null;
+      if (ui().era === submittedEra) ui().era = null;
       say(msg);
       render();
-    }).catch(function () { say("the cabinet did not answer", true); });
+    }).catch(function () {
+      cab.saving = false;
+      if (erasPath() !== p) return;
+      cab.eventError = "the cabinet did not answer";
+      cab.pendingEvent = { list: list, msg: msg };
+      say("Not saved: the cabinet did not answer. Your text is still here.", true);
+      render();
+    });
   }
   function openEra(era) {
+    if (!guardPass && host.formGuard && host.formGuard(function () { guarded(function () { openEra(era); }); })) return;
     ui().dlg = null;
     ui().note = "";
     ui().era = era
@@ -1408,10 +1493,10 @@ window.CabPanel = function (host) {
     var keep = el("button", "cab-add dv-keep", d.edit ? "save" : "keep");
     keep.type = "submit";
     tools.appendChild(keep);
-    tools.appendChild(dvBtn("cancel", "dv-pad-cancel", function () { ui().era = null; render(); }));
+    tools.appendChild(dvBtn("cancel", "dv-pad-cancel", function () { leaveForm(function () { ui().era = null; render(); }); }));
     form.appendChild(tools);
     form.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") { e.preventDefault(); ui().era = null; render(); }
+      if (e.key === "Escape") { e.preventDefault(); leaveForm(function () { ui().era = null; render(); }); }
       else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitEra(); }
     });
     box.appendChild(form);
@@ -1491,6 +1576,26 @@ window.CabPanel = function (host) {
     var aside = el("aside", "sidecar dv-rail cab-stack");
     aside.setAttribute("data-house", house || "none");
     aside.title = "";
+    paintSaveError(aside);
+    if (cab.eventError) {
+      var eventBox = el("div", "cab-stale cab-save-error");
+      eventBox.id = "cabEventError";
+      eventBox.setAttribute("role", "alert");
+      eventBox.appendChild(el("strong", "", "Not saved"));
+      eventBox.appendChild(el("p", "", cab.eventError));
+      if (cab.pendingEvent) {
+        var pendingEvent = cab.pendingEvent;
+        eventBox.appendChild(dvBtn("Try again", "ghost", function () { saveEras(pendingEvent.list, pendingEvent.msg); }));
+        eventBox.appendChild(dvBtn("Discard event changes", "ghost", function () {
+          host.formGuard(function () {
+            cab.eventError = ""; cab.pendingEvent = null;
+            ui().era = null;
+            render();
+          }, true);
+        }));
+      }
+      aside.appendChild(eventBox);
+    }
     paintStaleNote(aside);
     var stack = el("div", "cab-drawers");
     stack.addEventListener("keydown", drawerKeys);
@@ -1827,6 +1932,28 @@ window.CabPanel = function (host) {
     render();
   }
 
+  function paintSaveError(aside) {
+    if (!cab.saveError) return;
+    if (!cab.dirty && !(host.formDirty && host.formDirty())) return;
+    var box = el("div", "cab-stale cab-save-error");
+    box.id = "cabSaveError";
+    box.setAttribute("role", "alert");
+    box.appendChild(el("strong", "", "Not saved"));
+    box.appendChild(el("p", "", cab.saveError));
+    box.appendChild(el("p", "", "Your changes are still here. You can copy them, try again, or discard them."));
+    if (cab.dirty && !cab.stale) {
+      box.appendChild(dvBtn("Try again", "ghost", function () {
+        if (cabSave) return;
+        activeSubmission = null;
+        saveCab();
+      }));
+    }
+    box.appendChild(dvBtn("Discard changes", "ghost", function () {
+      host.formGuard(function () { discardUnsaved(); }, true);
+    }));
+    aside.appendChild(box);
+  }
+
   function paintStaleNote(aside) {
     var hasStash = cab.data && cab.data.stashes && cab.data.stashes.length;
     var hasClash = cab.clashes && cab.clashes.length;
@@ -1881,7 +2008,10 @@ window.CabPanel = function (host) {
     say("");
     api("/api/tfc/cabinets?c=" + encodeURIComponent(cid) + "&p=" + encodeURIComponent(rel)).then(function (j) {
       if (state.cid !== cid || state.selected !== rel) return;
+      if (cab.dirty || cab.saving || (cab.data && host.formDirty && host.formDirty())) return;
       if (!j.ok) { say(j.error || "could not read the cabinets", true); cab.open = false; render(); return; }
+      cab.saveError = "";
+      cab.restoredRefusal = false;
       cab.data = j;
       cab.base = cloneCab(j);
       cab.dirty = false;
@@ -1896,6 +2026,49 @@ window.CabPanel = function (host) {
   var cabSave = null;
   var cabSaveAgain = false;
 
+  /* Send only the houses she changed. Untouched parts of the card stay as datBOX or another app wrote them. */
+  function savePayload() {
+    var data = cab.data, base = cab.base;
+    if (!base) return cloneCab(data);
+    var out = { meta_sig: data.meta_sig, cu_sig: data.cu_sig };
+    function copy(v) { return JSON.parse(JSON.stringify(v)); }
+    ["io", "ab", "dx", "tps"].forEach(function (h) {
+      if (data[h] !== undefined && !sameVal(data[h], base[h])) out[h] = copy(data[h]);
+    });
+    var cu = data.cu || {}, oldCu = base.cu || {}, changedCu = {};
+    ["fields", "thoughts", "threads"].forEach(function (k) {
+      if (cu[k] !== undefined && !sameVal(cu[k], oldCu[k])) changedCu[k] = copy(cu[k]);
+    });
+    if (Object.keys(changedCu).length) out.cu = changedCu;
+    if (data.notes !== undefined && !sameVal(data.notes, base.notes)) {
+      out.notes = copy(data.notes);
+      if (data.notes_sig !== undefined) out.notes_sig = data.notes_sig;
+    }
+    return out;
+  }
+
+  function failedSave(message, j) {
+    cab.dirty = true;
+    cab.saveError = message || "could not save the cabinets";
+    if (j && j.stale) {
+      cab.stale = true;
+      cab.staleMsg = cab.saveError;
+    }
+    say("Not saved: " + cab.saveError, true);
+  }
+
+  function restoreSubmission(sub) {
+    if (!sub || sub.rel !== cab.rel || sub.cid !== state.cid) return;
+    if (sub.version !== cab.editVersion || sub.house !== cab.house) return;
+    if (host.formDirty && host.formDirty()) return; /* she has started typing something else */
+    cab.data = sub.data;
+    cab.draft = sub.draft;
+    cab.ui = sub.ui;
+    cab.dirty = sub.dirty; /* the restored form itself now holds the unsaved text */
+    cab.restoredRefusal = true;
+    cab.focus = sub.kind === "note" ? "note" : sub.kind === "loom" ? "loom" : "dlg-value";
+  }
+
   function saveCab() {
     if (!cab.data || !cab.rel) return Promise.resolve(false);
     if (cabSave) {
@@ -1903,48 +2076,119 @@ window.CabPanel = function (host) {
       return cabSave;
     }
     var cid = state.cid;
+    var first = activeSubmission;
+    activeSubmission = null;
     function run() {
       cabSaveAgain = false;
       var rel = cab.rel;
-      return api("/api/tfc/cabinets?c=" + encodeURIComponent(cid) + "&p=" + encodeURIComponent(rel), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(cab.data)
+      var version = cab.editVersion || 0;
+      var payload = JSON.stringify(savePayload());
+      cab.saving = true;
+      return Promise.resolve().then(function () {
+        return api("/api/tfc/cabinets?c=" + encodeURIComponent(cid) + "&p=" + encodeURIComponent(rel), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: payload
+        });
       }).then(function (j) {
-        if (!j.ok) {
+        j = j || { ok: false, error: "bad reply" };
+        if (state.cid !== cid || cab.rel !== rel) {
           cabSave = null;
-          if (j.stale) {
-            cab.stale = true;
-            cab.staleMsg = j.error || "changed since you opened it";
-            say(cab.staleMsg, true);
-            if (state.cid === cid && state.selected === rel && cab.open) render();
-          } else {
-            say(j.error || "could not save the cabinets", true);
-          }
+          cab.saving = false;
           return false;
         }
-        if (cabSaveAgain && cab.data && cab.rel) return run();
-        cabSave = null;
-        if (cab.rel === rel) {
-          cab.data = j;
-          cab.base = cloneCab(j);
-          cab.dirty = false;
-          cab.stale = false;
-          cab.staleMsg = "";
-          cab.clashes = [];
-          if (state.cid === cid && state.selected === rel && cab.open) render();
+        if (!j.ok) {
+          cabSave = null;
+          cabSaveAgain = false;
+          cab.saving = false;
+          failedSave(j.error, j);
+          restoreSubmission(first);
+          if (cab.open) render();
+          return false;
         }
+        var newer = cabSaveAgain || (cab.editVersion || 0) !== version;
+        if (newer && cab.data && cab.rel) {
+          ["meta_sig", "cu_sig", "notes_sig"].forEach(function (k) {
+            if (j[k] !== undefined) cab.data[k] = j[k];
+          });
+          cab.base = cloneCab(j);
+          first = null;
+          return run();
+        }
+        cabSave = null;
+        cab.saving = false;
+        cab.data = j;
+        cab.base = cloneCab(j);
+        cab.dirty = false;
+        cab.stale = false;
+        cab.staleMsg = "";
+        cab.saveError = "";
+        cab.restoredRefusal = false;
+        cab.clashes = [];
+        if (state.cid === cid && state.selected === rel && cab.open) render();
         say("filed");
         return true;
       }).catch(function () {
         cabSave = null;
-        say("the cabinet did not answer", true);
+        cabSaveAgain = false;
+        cab.saving = false;
+        if (state.cid === cid && cab.rel === rel) {
+          failedSave("the cabinet did not answer. Your text is still here.", null);
+          restoreSubmission(first);
+          if (cab.open) render();
+        }
         return false;
       });
     }
+    cab.saving = true;
     cabSave = run();
     return cabSave;
   }
+
+  function discardUnsaved() {
+    if (cabSave) return;
+    if (cab.base) cab.data = cloneCab(cab.base);
+    cab.dirty = false;
+    cab.stale = false;
+    cab.staleMsg = "";
+    cab.saveError = "";
+    cab.restoredRefusal = false;
+    cab.clashes = [];
+    cab.draft = null;
+    cab.ui = null;
+    render();
+    if (cab.data) loadCab();
+  }
+
   /* ---- end REUSED ---- */
-  return { paintCab: paintCab, loadCab: loadCab, saveCab: saveCab, blankDrafts: blankDrafts };
+  function resetForms() {
+    if (!cab.data) return;
+    guarded(closeForms);
+    if (cab.draft) cab.draft.loom = { from: "", rel: "", to: "" };
+    cab.pendingEvent = null;
+    cab.eventError = "";
+    if (!cab.dirty) { cab.saveError = ""; cab.restoredRefusal = false; }
+  }
+  function saveShortcut() {
+    if (!cab.data || cab.saving) return;
+    ensureDraft();
+    var u = ui();
+    if (u.dlg) {
+      if (u.dlg.kind === "meta") commitField(u.dlg.house); else commitStamp();
+      return;
+    }
+    if (u.note) { commitNote(u.note); return; }
+    if (u.era) {
+      var e = u.era;
+      if (cab.pendingEvent && !cab.pendingEvent.retryOnly) { /* use the form's current text */ }
+      commitEra(); return;
+    }
+    var loom = cab.draft.loom;
+    if (cab.house === "cu" && loom && [loom.from, loom.rel, loom.to].some(function (v) { return String(v || "").trim(); })) {
+      commitLoom(); return;
+    }
+    if (cab.dirty) { activeSubmission = null; saveCab(); }
+  }
+  return { paintCab: paintCab, loadCab: loadCab, saveCab: saveCab, blankDrafts: blankDrafts,
+           resetForms: resetForms, saveShortcut: saveShortcut, discardUnsaved: discardUnsaved };
 };

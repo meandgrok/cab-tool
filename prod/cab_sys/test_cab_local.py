@@ -266,7 +266,7 @@ class FindTfcDir(unittest.TestCase):
 
 
 class ConnectorPassThrough(unittest.TestCase):
-    """A file under a registered connector still goes to fileCAB (waking the sibling cc.tfc)."""
+    """A file under a registered connector is checked by fileCAB (waking the sibling cc.tfc), then saved safely."""
 
     def test_sibling_filecab_connectors_and_passthrough(self) -> None:
         tmp = Path(tempfile.mkdtemp(prefix="cab_conn_"))
@@ -302,7 +302,9 @@ class ConnectorPassThrough(unittest.TestCase):
                 self.assertFalse(w.get("local"))
                 code, got = get(cab_port, "/api/tfc/cabinets", c="lib1", p="kept.rosedoc")
                 self.assertEqual(code, 200, got)
-                self.assertTrue(got.get("fake"), got)  # went through (woken) fileCAB
+                self.assertEqual(got.get("title"), "kept", got)
+                with urllib.request.urlopen(f"http://127.0.0.1:{tfc_port}/api/health", timeout=2) as r:
+                    self.assertTrue(json.loads(r.read()).get("ok"))  # woke the sibling fileCAB
                 code, w2 = get(cab_port, "/api/where", path=str(loose_doc))
                 self.assertEqual((code, w2["c"]), (200, "local"), w2)
             finally:

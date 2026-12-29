@@ -40,6 +40,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import helper  # noqa: E402  WORDHELPER: local Ollama word helper
@@ -96,10 +97,49 @@ if _BUNDLED_CABS.is_dir():
     for _p in (_BUNDLED_CABS, _BUNDLED_CABS / "vendor"):
         if _p.is_dir() and str(_p) not in sys.path:
             sys.path.append(str(_p))
+# An older shared library must not bring back lossy card saves. Keep its shared
+# connections and folders, but load the safe cabinet writer shipped with sideCAB.
+def _prefer_safe_cabs() -> None:
+    import importlib.util
+    try:
+        spec = importlib.util.find_spec("rosedoc_cabs")
+    except (ImportError, ValueError):
+        spec = None
+    if spec is None or not spec.origin:
+        return
+    chosen = Path(spec.origin).resolve().parent
+    if chosen == _BUNDLED_CABS.resolve():
+        return
+    source = Path(spec.origin).read_text(encoding="utf-8", errors="replace")
+    if (chosen / "cabinet_yaml.py").is_file() and "\nimport cabinet_yaml" in source:
+        return
+    # Pin shared configuration modules before loading the bundled cabinet writer.
+    import connections  # noqa: F401
+    try:
+        import cab_suggest  # noqa: F401
+    except Exception:
+        pass
+    saved = list(sys.path)
+    try:
+        sys.path[:0] = [str(_BUNDLED_CABS), str(_BUNDLED_CABS / "vendor")]
+        for name in ("chipstore", "cabinet_yaml", "notechips", "rosedoc_cabs"):
+            sys.modules.pop(name, None)
+            __import__(name)
+    finally:
+        sys.path[:] = saved
+
+
+_safe_cabs_error = False
+try:
+    _prefer_safe_cabs()
+except Exception:
+    _safe_cabs_error = True
 import connections as conn_lib  # noqa: E402  the shared connections list (read-only here)
 try:
     import rosedoc_cabs as cabs_lib  # noqa: E402  DEVOPS_PORT 20261213: TPS events live in meta.yaml tps.eras
 except Exception:  # noqa: BLE001
+    cabs_lib = None
+if _safe_cabs_error:
     cabs_lib = None
 try:
     import cab_suggest as suggest_lib  # noqa: E402  WWW_HOUSES 20261213: label/value memory shared with DATBOX
@@ -399,7 +439,7 @@ def local_convert(rel: str) -> tuple[int, dict[str, Any]]:
     dest = path.parent / (path.stem + ".rosedoc")
     if dest.exists():
         return 400, {"ok": False, "error": "a rosedoc with that name is already here"}
-    text = raw.replace("\r\n", "\n")
+    text = raw.lstrip("\ufeff").replace("\r\n", "\n")
     title = path.stem.replace("_", " ").strip() or "Untitled"
     m = re.match(r"^---\n(.*?)\n---\n?", text, re.S)
     if m:
@@ -421,7 +461,7 @@ def local_convert(rel: str) -> tuple[int, dict[str, Any]]:
             "tps:\n  stamps:\n" f"    - {{ id: created-{stamp}, title: created, at: {stamp}, grain: day }}\n")
     try:
         dest.mkdir()
-        (dest / "file.md").write_text(raw, encoding="utf-8", newline="\n")
+        (dest / "file.md").write_bytes(path.read_bytes())
         (dest / "rosedoc.yaml").write_text(marker, encoding="utf-8", newline="\n")
         (dest / "meta.yaml").write_text(meta, encoding="utf-8", newline="\n")
         (dest / "cu-tags.yaml").write_text("next: 1\nthoughts: []\n", encoding="utf-8", newline="\n")
@@ -496,8 +536,8 @@ def local_route(method: str, rest: str, query: str, body: bytes | None) -> tuple
     if route == "convert" and method == "POST":
         return out(*local_convert(rel))
     pkg = local_package(LOCAL_C, rel)
-    if pkg is None:
-        return out(400, {"ok": False, "error": "that file is not a rosedoc on this machine"})
+    if pkg is None or private_package(pkg) or private_path(Path(normalize_raw(rel)).expanduser()):
+        return encode_doc(400, {"ok": False, "error": "that file is not a rosedoc on this machine"})
     if cabs_lib is None:
         return out(500, {"ok": False, "error": "the cabinet library is not available"})
     if route == "cabinets" and method == "GET":
@@ -607,6 +647,317 @@ def to_tfc(method: str, rest: str, query: str, body: bytes | None) -> tuple[int,
     return 502, json.dumps({"ok": False, "error": "THE FILE CABINET did not answer"}).encode("utf-8")
 
 
+# ---------- connector-backed cards: fileCAB checks access, sideCAB saves safely ----------
+
+def is_clasped(path: Path) -> bool:
+    parts = [str(x).casefold().rstrip(". ") for x in path.parts]
+    return any(parts[i] == "clasped" and parts[i - 1].endswith(".rosedoc") for i in range(1, len(parts)))
+
+
+def private_path(path: Path) -> bool:
+    try:
+        return is_clasped(path.absolute()) or is_clasped(path.resolve())
+    except (OSError, RuntimeError):
+        return True
+
+
+def private_package(pkg: Path) -> bool:
+    """A diary night itself is readable; its clasped folder is not."""
+    if private_path(pkg):
+        return True
+    for name in ("rosedoc.yaml", "meta.yaml", "cu-tags.yaml", "cabinet.notes", "notes", ".cabinet.lock"):
+        child = pkg / name
+        if child.is_symlink() and private_path(child):
+            return True
+        if child.is_dir():
+            try:
+                if private_path(child.resolve()):
+                    return True
+            except OSError:
+                return True
+    return False
+
+
+def connector_rows() -> list[dict[str, Any]]:
+    """fileCAB's own read-only list, including folders it offers automatically."""
+    code, raw = to_tfc("GET", "connectors", "", None)
+    if code == 200:
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+            rows = doc.get("connectors") if isinstance(doc, dict) else None
+            if isinstance(rows, list):
+                return [r for r in rows if isinstance(r, dict) and r.get("id") and r.get("path")]
+        except (ValueError, UnicodeDecodeError):
+            pass
+    return effective_connectors()
+
+
+def connector_target(cid: str, rel: str, rows: list[dict[str, Any]]) -> tuple[Path | None, Path | None]:
+    row = next((r for r in rows if str(r.get("id") or "") == cid.strip()), None)
+    if row is None:
+        return None, None
+    try:
+        root = Path(str(row["path"])).expanduser().resolve()
+    except (OSError, ValueError):
+        return None, None
+    if not root.is_dir() or private_path(root):
+        return None, None
+    cleaned = (rel or "").replace("\\", "/").strip().lstrip("/")
+    parts = [x for x in cleaned.split("/") if x not in ("", ".")]
+    if any(x == ".." or ":" in x for x in parts):
+        return root, None
+    target = root.joinpath(*parts)
+    if private_path(target):
+        return root, None
+    try:
+        target = target.resolve()
+        target.relative_to(root)
+    except (OSError, ValueError):
+        return root, None
+    return root, target
+
+
+def deepest_root(pkg: Path, rows: list[dict[str, Any]]) -> Path | None:
+    best = None
+    for row in rows:
+        try:
+            root = Path(str(row["path"])).expanduser().resolve()
+            pkg.resolve().relative_to(root)
+        except (OSError, ValueError):
+            continue
+        if not root.is_dir() or private_path(root):
+            continue
+        if best is None or len(root.parts) > len(best.parts):
+            best = root
+    return best
+
+
+def tfc_is_loopback() -> bool:
+    return urlparse(TFC_URL).hostname in ("127.0.0.1", "localhost", "::1")
+
+
+_CONNECT = threading.local()
+
+
+@contextmanager
+def connected_notes():
+    """Use the same master-note folder that fileCAB uses for connected cards."""
+    nc = cabs_lib.notechips
+    ctx = getattr(nc, "_sidecab_context", None)
+    previous = getattr(ctx, "folder", None) if ctx is not None else None
+    if ctx is not None:
+        store = TFC_DIR.parents[1] / "store" if len(TFC_DIR.parents) > 1 else None
+        ctx.folder = store if store is not None and (TFC_DIR / "server.py").is_file() else None
+    try:
+        yield
+    finally:
+        if ctx is not None:
+            ctx.folder = previous
+
+
+def encode_doc(code: int, doc: dict[str, Any]) -> tuple[int, bytes]:
+    return code, json.dumps(doc, ensure_ascii=False).encode("utf-8")
+
+
+def connected_package(cid: str, rel: str):
+    rows = connector_rows()
+    root, target = connector_target(cid, rel, rows)
+    if root is None or target is None:
+        return None, None
+    pkg = None
+    for c in (target, *target.parents):
+        if (c / "rosedoc.yaml").is_file() and c.is_dir():
+            # Picture packages use a configurable suffix; accept any direct package
+            # only when it is the requested folder, otherwise require .rosedoc.
+            if c.name.lower().endswith(".rosedoc") or c == target or c == target.parent:
+                pkg = c
+                break
+        if c == root:
+            break
+    if pkg is None:
+        return None, None
+    try:
+        pkg.resolve().relative_to(root)
+    except ValueError:
+        return None, None
+    return pkg, deepest_root(pkg, rows) or root
+
+
+def restore_converted_format(original: bytes, converted: Path) -> None:
+    """Keep a filed page's BOM, CRLF line endings and missing final newline."""
+    if not converted.is_file():
+        return
+    try:
+        old = original.decode("utf-8")
+        new = converted.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return
+    if new.endswith("\n") and old and not old.endswith(("\n", "\r")):
+        body = old.lstrip("\ufeff").replace("\r\n", "\n")
+        if body.startswith("---\n"):
+            end = body.find("\n---\n", 4)
+            rest = body[end + 5:] if end >= 0 else body
+        else:
+            rest = body
+        if rest.strip():
+            new = new[:-2] if new.endswith("\r\n") else new[:-1]
+    if "\r\n" in old and old.count("\r\n") == old.count("\n") and "\r" not in old.replace("\r\n", ""):
+        new = new.replace("\r\n", "\n").replace("\n", "\r\n")
+    if old.startswith("\ufeff") and not new.startswith("\ufeff"):
+        new = "\ufeff" + new
+    converted.write_bytes(new.encode("utf-8"))
+
+
+def connected_convert(cid: str, rel: str, query: str, body: bytes | None) -> tuple[int, bytes]:
+    if not tfc_is_loopback():
+        return encode_doc(400, {"ok": False, "error": "sideCAB can only file pages on this computer safely"})
+    rows = connector_rows()
+    root, target = connector_target(cid, rel, rows)
+    original = None
+    if target is not None and target.is_file():
+        try:
+            original = target.read_bytes()
+        except OSError:
+            return encode_doc(400, {"ok": False, "error": "could not read that file"})
+    # fileCAB still performs its own conversion and checks protected folders.
+    code, raw = to_tfc("POST", "convert", query, body)
+    if code == 200 and original is not None and root is not None:
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+            if doc.get("ok"):
+                out_root, dest = connector_target(cid, str(doc.get("rel") or ""), rows)
+                if dest is not None:
+                    restore_converted_format(original, dest / "file.md")
+        except (ValueError, OSError, AttributeError):
+            return encode_doc(500, {"ok": False, "error": "the page was filed, but its original formatting could not be restored"})
+    return code, raw
+
+
+def connected_route(method: str, rest: str, query: str, body: bytes | None) -> tuple[int, bytes] | None:
+    """Connector handles keep going through fileCAB for access checks. The cabinet
+    itself is then read and written by sideCAB's safe library, even when the
+    installed fileCAB still has the older writer."""
+    q = {k: v[0] for k, v in parse_qs(query).items()}
+    route = rest.split("/")[0].split(".")[0]
+    if route == "health":
+        return None
+    cid, rel = q.get("c", ""), q.get("p", "")
+    if route == "convert":
+        if method == "POST":
+            return connected_convert(cid, rel, query, body)
+        return None
+    if cabs_lib is None:
+        return encode_doc(500, {"ok": False, "error": "the cabinet library is not available"})
+    if not tfc_is_loopback():
+        if method == "GET":
+            return None
+        return encode_doc(502, {"ok": False, "error": "sideCAB couldn't save safely to that File Cabinet. Nothing was saved."})
+
+    doc = None
+    if method != "GET":
+        try:
+            doc = json.loads((body or b"{}").decode("utf-8"))
+        except ValueError:
+            return encode_doc(400, {"ok": False, "error": "bad json"})
+        if not isinstance(doc, dict):
+            return encode_doc(400, {"ok": False, "error": "nothing to save"})
+
+    if not cid and doc:
+        cid = str(doc.get("c") or "")
+        rel = str(doc.get("p") or "")
+    if not cid:
+        return encode_doc(400, {"ok": False, "error": "open the card to save its cabinet; nothing was saved"})
+
+    access_q = urlencode({"c": cid, "p": rel})
+    code, raw = to_tfc("GET", "cabinets", access_q, None)
+    if code != 200:
+        return code, raw
+    try:
+        allowed = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        allowed = None
+    if not isinstance(allowed, dict) or not allowed.get("ok"):
+        return encode_doc(400, allowed if isinstance(allowed, dict) else
+                          {"ok": False, "error": "THE FILE CABINET did not answer"})
+
+    pkg, root = connected_package(cid, rel)
+    if pkg is None or private_package(pkg):
+        return encode_doc(400, {"ok": False, "error": "sideCAB couldn't safely open that card on this computer. Nothing was saved."})
+
+    with connected_notes():
+        if route == "cabinets" and method == "GET":
+            return encode_doc(200, cabs_lib.read_cabinets(pkg, root))
+        if route == "cabinets" and method == "PUT":
+            res = cabs_lib.write_cabinets(pkg, doc, root)
+            return encode_doc(200 if res.get("ok") else (409 if res.get("stale") else 400), res)
+        if route in ("note", "notes"):
+            if method == "GET" and rest in ("notes", "notes.json", "notes.md", "notes/bin"):
+                nq = {**q, "c": LOCAL_C, "p": str(pkg)}
+                # Markdown and bin views remain read-only fileCAB reports.
+                if rest != "notes" and rest != "notes.json":
+                    return to_tfc(method, rest, query, body)
+            if rest == "notes/migrate":
+                return encode_doc(400, {"ok": False, "error": "sideCAB doesn't move notes between folders"})
+            if rest == "note/resolve" and method == "POST":
+                nc = cabs_lib.notechips
+                merged = {**q, **(doc or {})}
+                try:
+                    got = nc.resolve(root, pkg, nc.cs.to_id(str(merged.get("id") or "")), str(merged.get("keep") or ""))
+                    return encode_doc(200, {"ok": True, **got})
+                except (KeyError, ValueError) as e:
+                    return encode_doc(400, {"ok": False, "error": str(e).strip("'")})
+            if rest.startswith("note") and not rest.startswith("notes") and method == "GET":
+                q["_one"] = "1"
+            if doc is not None and cabs_lib.notechips.is_migrated(root):
+                nc = cabs_lib.notechips
+                merged = {**q, **doc}
+                nid = str(merged.get("id") or "")
+                if nid:
+                    # Existing local-style callers may address a chip by note_id.
+                    rows = cabs_lib.read_cabinets(pkg, root).get("notes") or []
+                    hit = next((n for n in rows if _note_has_id(n, nid)), None)
+                    if hit is None:
+                        return encode_doc(404, {"ok": False, "error": "no such note"})
+                    chip = str(hit.get("id") or "")
+                else:
+                    chip = ""
+                try:
+                    if merged.get("delete"):
+                        if not chip:
+                            return encode_doc(404, {"ok": False, "error": "no such note"})
+                        nc.drop(root, pkg, nc.cs.to_id(chip))
+                        rows = cabs_lib.read_cabinets(pkg, root).get("notes") or []
+                        return encode_doc(200, {"ok": True, "dropped": nid, "count": len(rows), "notes": rows})
+                    base = merged.get("base_rev")
+                    if chip and base in (None, ""):
+                        return encode_doc(400, {"ok": False, "error": "send base_rev when updating a note"})
+                    clean = {k: v for k, v in doc.items() if k not in ("base_rev", "c", "p", "path")}
+                    if chip:
+                        existing = next(n for n in rows if str(n.get("id") or "") == chip)
+                        clean = {**existing, **clean, "id": chip}
+                    n = nc.save(root, pkg, clean, int(base) if str(base or "").isdigit() else None)
+                    rows = cabs_lib.read_cabinets(pkg, root).get("notes") or []
+                    return encode_doc(200, {"ok": True, "note": nc.public(n, pkg), "count": len(rows), "notes": rows})
+                except nc.Stale as e:
+                    return encode_doc(409, {"ok": False, "stale": True, "error": f"stale: {e}; reload and try again"})
+                except (KeyError, ValueError) as e:
+                    return encode_doc(400, {"ok": False, "error": str(e).strip("'")})
+            return encode_doc(*local_notes(pkg, q, doc, method))
+    return encode_doc(404, {"ok": False, "error": "not here"})
+
+
+def connected_cabinet(c: str, p: str) -> dict[str, Any] | None:
+    routed = connected_route("GET", "cabinets", urlencode({"c": c, "p": p}), None)
+    if routed is None:
+        return tfc_cabinet(c, p)
+    code, raw = routed
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return None
+    return doc if code == 200 and isinstance(doc, dict) and doc.get("ok") else None
+
+
 # DEVOPS_PORT 20261213: TPS events (the DevOps PIN EVENT shape: title, code, perspective, body, at) on this
 # page, kept in the rosedoc's meta.yaml under tps.eras, under the same cabinet lock and meta_sig TFC uses.
 # TFC's own saves only replace tps.stamps, so the eras key rides along untouched.
@@ -687,11 +1038,12 @@ def clean_eras(rows: Any, now: int) -> tuple[list[dict[str, Any]] | None, str]:
 
 
 def eras_doc(raw_path: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+    import copy
     if cabs_lib is None:
         return 500, {"ok": False, "error": "the cabinet library is not available"}
     r = where(raw_path)
     pkg = package_of(Path(r["path"])) if r.get("ok") and r.get("kind") == "rosedoc" else None
-    if pkg is None:
+    if pkg is None or private_package(pkg):
         return 400, {"ok": False, "error": "this isn't a rosedoc under a connector"}
     meta_path = pkg / cabs_lib.META
     if body is None:
@@ -700,24 +1052,113 @@ def eras_doc(raw_path: str, body: dict[str, Any] | None) -> tuple[int, dict[str,
     rows, err = clean_eras(body.get("eras"), int(time.time()))
     if rows is None:
         return 400, {"ok": False, "error": err}
-    with cabs_lib.cabinet_lock(pkg):
-        want = str(body.get("meta_sig") or "")
-        if want and want != cabs_lib.file_sig(meta_path):
-            return 409, {"ok": False, "stale": True, "error": "the cabinets changed since you opened them; reload the cabinets"}
-        meta = cabs_lib.load_yaml(cabs_lib._read(meta_path)) or {}
-        if not isinstance(meta, dict):
-            meta = {}
-        tps = meta.get("tps") if isinstance(meta.get("tps"), dict) else {}
-        if rows:
-            tps["eras"] = rows
-        else:
-            tps.pop("eras", None)
-        if tps or "tps" in meta:
-            meta["tps"] = tps
-        ordered = {h: meta[h] for h in ("io", "cu", "ab", "dx", "tps") if h in meta}
-        ordered.update({k: v for k, v in meta.items() if k not in ordered})
-        cabs_lib._atomic(meta_path, cabs_lib.dump_yaml(ordered))
-        return 200, {"ok": True, "eras": eras_out(meta), "meta_sig": cabs_lib.file_sig(meta_path)}
+    unsafe = cabs_lib.cabinet_yaml.UnsafeFile
+    try:
+        with cabs_lib.cabinet_lock(pkg):
+            want = str(body.get("meta_sig") or "")
+            if want and want != cabs_lib.file_sig(meta_path):
+                return 409, {"ok": False, "stale": True, "error": "the cabinets changed since you opened them; reload the cabinets"}
+            raw, meta = cabs_lib._read_for_write(pkg, cabs_lib.META)
+            updated = copy.deepcopy(meta)
+            stored_tps = updated.get("tps")
+            if isinstance(stored_tps, list):
+                # Diary-style lists hold stamps directly. Event writes need a mapping;
+                # don't restructure that list.
+                return 400, {"ok": False, "refused": True,
+                             "error": "This card keeps a different stamp layout. Nothing was saved; your text is still here."}
+            if stored_tps is not None and not isinstance(stored_tps, dict):
+                return 400, {"ok": False, "refused": True, "error": "This card's stamps can't be changed safely. Nothing was saved."}
+            tps = stored_tps if isinstance(stored_tps, dict) else {}
+            stored = tps.get("eras")
+            if stored is not None and not isinstance(stored, list):
+                return 400, {"ok": False, "refused": True, "error": "This card's events can't be changed safely. Nothing was saved."}
+            stored = stored or []
+
+            visible = []
+            for i, item in enumerate(stored):
+                view = eras_out({"tps": {"eras": [item]}})
+                if view:
+                    visible.append((i, item, view[0]))
+            used: set[int] = set()
+            combined: list[tuple[int | None, Any]] = []
+            incoming = [x for x in body.get("eras") or [] if isinstance(x, dict)]
+            for n, row in enumerate(rows):
+                sent = incoming[n] if n < len(incoming) else {}
+                eid = str(sent.get("id") or "")
+                match = None
+                if eid:
+                    match = next(((i, item, view) for i, item, view in visible
+                                  if i not in used and view["id"] == _era_line(eid, 80)), None)
+                elif n < len(visible):
+                    # Older callers send every event; match an unchanged id-less event by content.
+                    i, item, view = visible[n]
+                    if i not in used and not view["id"] and all(
+                            str(sent.get(k) or "") == str(view.get(k) or "") for k in ("title", "code", "perspective", "body")):
+                        match = (i, item, view)
+                if match is None:
+                    combined.append((None, row))
+                    continue
+                i, item, view = match
+                used.add(i)
+                kept = copy.deepcopy(item)
+                for key in ("title", "code", "perspective", "body"):
+                    if key in sent and _era_same(key, sent.get(key), view.get(key)):
+                        continue
+                    if key == "code" and not str(sent.get("code") or "").strip() and view.get("code") == "":
+                        continue
+                    if row[key] != view[key]:
+                        kept[key] = row[key]
+                # Changing one event must not assign new codes or dates to untouched events.
+                if not view["id"] or "id" not in kept:
+                    pass
+                combined.append((i, kept))
+
+            # Keep entries the window never displayed (and their positions).
+            merged: list[Any] = []
+            visible_ids = {i for i, _, _ in visible}
+            queue = list(combined)
+            # Preserve original ordering around hidden entries.
+            remaining_existing = {i: value for i, value in combined if i is not None}
+            result = []
+            # If the caller reordered events, follow the caller's order.
+            order_before = [i for i, _, _ in visible if i in used]
+            order_after = [i for i, _ in combined if i is not None]
+            if order_before == order_after:
+                for i, item in enumerate(stored):
+                    if i not in visible_ids:
+                        result.append(copy.deepcopy(item))
+                    elif i in remaining_existing:
+                        result.append(remaining_existing[i])
+                result.extend(value for i, value in combined if i is None)
+            else:
+                result = [value for _, value in combined]
+                for i, item in enumerate(stored):
+                    if i not in visible_ids:
+                        result.insert(min(i, len(result)), copy.deepcopy(item))
+            if result:
+                tps["eras"] = result
+            elif "eras" in tps:
+                if stored:
+                    tps.pop("eras", None)
+            if tps or "tps" in updated:
+                updated["tps"] = tps
+            if not cabs_lib.cabinet_yaml.equal(meta, updated):
+                text = cabs_lib.cabinet_yaml.rewrite(raw, updated)
+                cabs_lib._atomic(meta_path, cabs_lib._exact(text, raw))
+            return 200, {"ok": True, "eras": eras_out(updated), "meta_sig": cabs_lib.file_sig(meta_path)}
+    except unsafe as e:
+        return 400, {"ok": False, "refused": True, "error": str(e)}
+    except TimeoutError as e:
+        return 409, {"ok": False, "stale": True, "error": str(e)}
+
+
+def _era_same(key: str, sent: Any, view: Any) -> bool:
+    if key == "body":
+        return _era_body(sent) == view
+    if key == "code":
+        return _era_code(sent) == view if str(sent or "").strip() else not view
+    limit = {"title": 120, "perspective": 200}.get(key, 200)
+    return _era_line(sent, limit) == view
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -753,6 +1194,8 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             body = self.rfile.read(n) if n else b"{}"
         local = local_route(method, rest, u.query, body)
+        if local is None:
+            local = connected_route(method, rest, u.query, body)
         if local is not None:  # SIDECAB_LOCAL 20261228: a roseDOC no fileCAB connector covers
             code, raw = local
         else:
@@ -843,7 +1286,7 @@ class Handler(BaseHTTPRequestHandler):
         if pkg is not None and r.get("local"):
             fetch = (lambda: cabs_lib.read_cabinets(pkg, local_root(pkg))) if cabs_lib is not None else None
         else:
-            fetch = (lambda: tfc_cabinet(r["c"], r["p"])) if pkg is not None else None
+            fetch = (lambda: connected_cabinet(r["c"], r["p"])) if pkg is not None else None
         code, doc = helper.handle_chat(body, pkg, fetch)
         return self._json(code, doc)
 
@@ -871,7 +1314,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(409, {"ok": False, "stale": True,
                                         "error": "this page's cabinet changed after Claude's proposal, so nothing was filed. Ask Claude again."})
             is_local = bool(r.get("local")) and cabs_lib is not None
-            fresh = cabs_lib.read_cabinets(pkg, local_root(pkg)) if is_local else tfc_cabinet(r["c"], r["p"])
+            fresh = cabs_lib.read_cabinets(pkg, local_root(pkg)) if is_local else connected_cabinet(r["c"], r["p"])
             if fresh is None:
                 return self._json(502, {"ok": False, "error": "THE FILE CABINET did not answer, so nothing was filed"})
             put, done, skipped = helper.apply_ops(fresh, [o for o in ops if isinstance(o, dict)], int(time.time()))
@@ -889,7 +1332,8 @@ class Handler(BaseHTTPRequestHandler):
                 code = 200 if out.get("ok") else (409 if out.get("stale") else 400)
             else:
                 from urllib.parse import urlencode
-                code, raw = to_tfc("PUT", "cabinets", urlencode({"c": r["c"], "p": r["p"]}), json.dumps(put).encode("utf-8"))
+                routed = connected_route("PUT", "cabinets", urlencode({"c": r["c"], "p": r["p"]}), json.dumps(put).encode("utf-8"))
+                code, raw = routed if routed is not None else (404, b'{"ok": false}')
                 try:
                     out = json.loads(raw.decode("utf-8"))
                 except ValueError:
